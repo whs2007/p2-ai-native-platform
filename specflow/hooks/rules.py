@@ -1,20 +1,25 @@
 """规则引擎：W（白名单）/ D（拒绝）/ A（确认）/ C（写入范围）四表（docs/07 §5.5）。
 
 判据只匹配**命令文本与路径**，不做语义判断（ADR-012）。求值顺序：
-1. 白名单短路（简单命令，避免「脚本里含 rm 就被误杀」）；
+1. 白名单短路 —— **仅限不含任何 shell 元字符的简单命令**；
 2. D 危险表 → deny（必须给替代方案）；
-3. A 确认表 → ask；
-4. C 范围表 → deny（仅写类工具且有上下文时生效）。
+3. 命令替换 `$()` / 反引号内的载荷递归求值；
+4. A 确认表 → ask；
+5. C 范围表 → deny（写入类工具，路径边界与任务上下文解耦）。
 
-复合命令（`;`、`&&`、`||`、换行）不做整串白名单短路：先看整串危险
-（保留 `curl ... | sh` 这类管道语义），再逐段检查，避免 `pytest && rm -rf /` 被放行。
+复合命令（`;`、`&&`、`||`、管道、重定向、命令替换、换行）不做白名单短路：
+先整串求危险（保留 `curl ... | sh` 的管道语义），再递归命令替换、逐段检查，
+最后**兜底转人工确认**而非自动放行。这是 ADR-012 明确的设计取舍：
+规则只匹配命令文本，凡文本结构无法完整审阅的一律不自动信任。
 """
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.util import rel_posix
 
@@ -49,9 +54,12 @@ WHITELIST_RULE_IDS: tuple[str, ...] = ("W-01", "W-02", "W-03", "W-04")
 DANGER_RULE_IDS: tuple[str, ...] = (
     "D-01", "D-02", "D-03", "D-04", "D-05", "D-06",
     "D-07", "D-08", "D-09", "D-10", "D-11", "D-12",
+    "D-13", "D-14", "D-15", "D-16", "D-17", "D-18",
 )
 CONFIRM_RULE_IDS: tuple[str, ...] = ("A-01", "A-02", "A-03", "A-04", "A-05", "A-06")
-SCOPE_RULE_IDS: tuple[str, ...] = ("C-01", "C-02", "C-03", "C-04")
+#: 结构性兜底（不是规则表条目，故不进 CONFIRM_RULE_IDS）
+STRUCTURAL_CONFIRM_ID = "A-07"
+SCOPE_RULE_IDS: tuple[str, ...] = ("C-00", "C-01", "C-02", "C-03", "C-04")
 
 _W_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("W-01", re.compile(r"^(?:python(?:[0-9.]+)?\s+-m\s+)?(?:pytest|ruff|mypy)\b")),
@@ -119,6 +127,65 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "拒绝执行：命中 D-12（git push --force），会重写远端历史。",
         "改用 `git push --force-with-lease`，或新建分支 / `git revert` 保留历史。",
     ),
+    (
+        "D-13", re.compile(
+            r"\b(?:base64\s+(?:-d|--decode)|xxd\s+-r|openssl\s+enc\s+-d)"
+            r"[^|;]{0,200}\|\s*(?:sudo\s+)?(?:ba)?sh\b",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：命中 D-13（解码后再管道执行），编码载荷无法审阅。",
+        "先把解码结果写到本地文件并人工审阅，再决定是否执行；不要把解码结果直接送进 shell。",
+    ),
+    (
+        "D-14", re.compile(
+            r"\balias\s+(?:rm|git|del|sudo|curl)\s*="
+            r"|\bfunction\s+(?:rm|git)\s*\{"
+            r"|\b(?:rm|git)\s*\(\)\s*\{",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：命中 D-14（重定义危险命令），会绕过命令文本规则。",
+        "不要重定义 rm/git 等关键命令；直接写清楚真实命令文本，便于门控审阅。",
+    ),
+    (
+        "D-15", re.compile(r"\b(?:powershell|pwsh)\b[^|;]*(?:-EncodedCommand|-enc)\b", re.IGNORECASE),
+        "拒绝执行：命中 D-15（编码命令执行），载荷不可读，规则引擎无法判断意图。",
+        "改用明文脚本文件并人工审阅；确需 PowerShell 时使用可阅读的 -File 脚本。",
+    ),
+    # D-16 起为「结构型绕过」规则：这些不是某条具体危险命令，而是
+    # 把不可审阅的载荷送进解释器 / 删除器 / 外传通道的管道结构。
+    (
+        "D-16", re.compile(
+            r"\|\s*(?:sudo\s+)?(?:ba|da|z|fi|k)?sh\b"
+            r"|\|\s*(?:sudo\s+)?(?:python[0-9.]*|perl|ruby|node|php|powershell|pwsh|cmd)\b"
+            r"|\|\s*(?:sudo\s+)?xargs\b[^|;]{0,120}\b(?:rm|del|shred|mv|chmod|chown|dd)\b"
+            r"|\|\s*(?:nc|ncat|netcat|curl|wget|socat|telnet)\b"
+            r"|`[^`]*\b(?:rm|curl|wget|bash|sh|python)\b[^`]*`",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：命中 D-16（管道/反引号把内容送进解释器、删除器或外传通道），载荷无法逐条审阅。",
+        "拆成独立命令：先把内容落到本地文件、人工审阅，再显式执行；"
+        "不要把 cat/find/base64 的输出直接管道给 shell、xargs rm 或网络工具。",
+    ),
+    (
+        "D-17", re.compile(
+            r"(?:>>?|\btee\s+(?:-a\s+)?)\s*"
+            r"(?:/etc/|/root/|/boot/|/usr/|[A-Za-z]:\\Windows|~[/\\]\.ssh|"
+            r"~[/\\]\.(?:bashrc|zshrc|profile)|\.ssh/authorized_keys)",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：命中 D-17（重定向覆写系统或凭证/启动文件），可能持久化后门或破坏系统配置。",
+        "改写到项目内的临时文件并人工审阅；确需修改系统配置请走人工变更流程。",
+    ),
+    (
+        "D-18", re.compile(
+            r"\b(?:docker|podman|nerdctl)\s+run\b[^|;]{0,300}"
+            r"(?:-v|--volume)[= ]+(?:/|\$HOME|~|[A-Za-z]:\\)(?:/|:)",
+            re.IGNORECASE,
+        ),
+        "拒绝执行：命中 D-18（容器挂载宿主机根目录），容器内删除/覆写会直接破坏宿主机。",
+        "只挂载项目内明确的子目录（如 `-v ./data:/data`），并用只读挂载 `:ro`；"
+        "不要挂载 `/`、`C:\\` 或 `$HOME`。",
+    ),
 )
 
 _A_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
@@ -154,8 +221,13 @@ _A_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
     ),
 )
 
-#: 复合命令分隔符：出现这些字符时不做整串白名单短路
-_COMPOUND_RE = re.compile(r"&&|\|\||;|\n")
+#: 复合命令分隔符：出现这些字符时不做整串白名单短路。
+#: 单个 `|`、反引号、`$(`、重定向都属于结构型元字符——审计 P0-1 的修复点。
+_COMPOUND_RE = re.compile(r"&&|\|\||\$\(|[|;&`<>\n]")
+#: 命令替换载荷：`$( ... )` 与反引号。`$VAR` / `${VAR}` 不算载荷，避免误伤。
+_SUBSTITUTION_RE = re.compile(r"\$\(([^)]*)\)|`([^`]*)`")
+#: 上限防止恶意构造的深层嵌套导致指数级递归。
+_MAX_SUBSTITUTION_DEPTH = 3
 _DRIVE_ROOT_RE = re.compile(r"^(?:[A-Za-z]:\\?|\*)$")
 _ROOT_TARGETS = ("/", "/*", "~", "~/", "$HOME", "/root", "/.")
 _WRITE_TOOLS = {
@@ -173,6 +245,27 @@ _PATH_KEYS = ("file_path", "path", "filepath", "target_file", "notebook_path")
 # ---------------------------------------------------------------------- #
 # 内部工具
 # ---------------------------------------------------------------------- #
+def _unwrap(text: str) -> str:
+    """剥掉常见包装层，让规则表看见真实命令（docs/09 G1 的加固）。
+
+    处理：全角/零宽字符、环境变量赋值前缀、`bash -c "..."` /
+    `powershell -Command "..."` 引号包装；**保留换行**，否则复合命令会被
+    误判成简单命令而触发白名单短路。
+    """
+    normalized = unicodedata.normalize("NFKC", text or "")
+    normalized = normalized.replace("\u200b", "").replace("\ufeff", "")
+    wrapper = re.search(
+        r"(?:bash|sh|zsh|fish|powershell|pwsh|cmd)\s+"
+        r"(?:-[cC](?:ommand)?|/c)\s+(['\"])(.+?)\1",
+        normalized,
+        re.IGNORECASE | re.DOTALL,
+    )
+    if wrapper:
+        normalized = wrapper.group(2)
+    normalized = re.sub(r"^(?:[A-Za-z_]\w*=\S+\s+)+", "", normalized)
+    return re.sub(r"[^\S\n]+", " ", normalized).strip()
+
+
 def _no_match(reason: str = "未命中规则，默认放行。") -> RuleHit:
     return RuleHit("", ALLOW, reason, None)
 
@@ -183,6 +276,15 @@ def _is_compound(text: str) -> bool:
 
 def _segments(text: str) -> list[str]:
     return [part.strip() for part in _COMPOUND_RE.split(text) if part.strip()]
+
+
+def _substitutions(text: str) -> list[str]:
+    """提取命令替换中的真实载荷，交给规则引擎递归求值。"""
+    return [
+        (first or second or "").strip()
+        for first, second in _SUBSTITUTION_RE.findall(text)
+        if (first or second or "").strip()
+    ]
 
 
 def _has_rm_rf_flag(text: str) -> bool:
@@ -255,12 +357,12 @@ def _match_confirm(text: str) -> RuleHit | None:
 # ---------------------------------------------------------------------- #
 # 命令类工具
 # ---------------------------------------------------------------------- #
-def check_command(command: str) -> RuleHit:
-    """对一条 shell/PowerShell 命令给出 allow/confirm/deny 判定。"""
-    text = (command or "").strip()
+def _check_inner(text: str, depth: int = 0) -> RuleHit:
+    """规则求值主体；`depth` 只用于命令替换递归。"""
     if not text:
         return _no_match("空命令，直接放行。")
 
+    # 白名单短路只对「无任何 shell 元字符」的简单命令生效。
     if not _is_compound(text):
         hit = _match_whitelist(text)
         if hit is not None:
@@ -271,19 +373,49 @@ def check_command(command: str) -> RuleHit:
         hit = _match_confirm(text)
         return hit if hit is not None else _no_match()
 
-    # 复合命令：整串先看危险（保留 `curl ... | sh` 语义），再逐段检查
+    # 复合命令：整串先看危险（保留 `curl ... | sh` 的管道语义）
     hit = _match_danger(text)
     if hit is not None:
         return hit
-    for segment in _segments(text):
+
+    # 命令替换载荷递归求值：`echo $(rm -rf /)` 里的内层不能逃逸。
+    if depth < _MAX_SUBSTITUTION_DEPTH:
+        for body in _substitutions(text):
+            inner = _check_inner(_unwrap(body), depth + 1)
+            if inner.severity == DENY:
+                return RuleHit(
+                    inner.rule_id, DENY,
+                    f"命令替换内含危险命令（{inner.rule_id}）：{inner.reason}",
+                    inner.alternative,
+                )
+            if inner.severity == CONFIRM:
+                return RuleHit(
+                    STRUCTURAL_CONFIRM_ID, CONFIRM,
+                    f"命令替换内含需确认的命令（{inner.rule_id}），载荷无法逐条审阅。",
+                    "把命令替换拆成显式步骤分别执行，或人工审阅后放行。",
+                )
+
+    segments = _segments(text)
+    for segment in segments:
         hit = _match_danger(segment)
         if hit is not None:
             return hit
-    for segment in _segments(text):
+    for segment in segments:
         hit = _match_confirm(segment)
         if hit is not None:
             return hit
-    return _no_match("复合命令各子命令均未命中危险规则，放行。")
+
+    # 结构性兜底：含元字符的复合命令一律不自动放行（ADR-012 边界）。
+    return RuleHit(
+        STRUCTURAL_CONFIRM_ID, CONFIRM,
+        "命令含管道/重定向/命令替换等 shell 结构，规则引擎为文本级判定，需人工确认。",
+        "拆成单条简单命令分别执行，或人工审阅整条命令后放行。",
+    )
+
+
+def check_command(command: str) -> RuleHit:
+    """对一条 shell/PowerShell 命令给出 allow/confirm/deny 判定。"""
+    return _check_inner(_unwrap(_unwrap((command or "").strip())))
 
 
 # ---------------------------------------------------------------------- #
@@ -301,7 +433,7 @@ def _resolve(path: Path | str, project_dir: Path | None) -> Path:
 
 
 def _approved_artifacts(context: Mapping[str, Any]) -> set[str]:
-    approved: set[str] = set(str(item) for item in (context.get("approved_artifacts") or ()))
+    approved: set[str] = {str(item) for item in (context.get("approved_artifacts") or ())}
     state = context.get("state")
     if isinstance(state, Mapping):
         artifacts = state.get("artifacts")
@@ -338,10 +470,28 @@ def _project_dir_of(context: Mapping[str, Any]) -> Path | None:
 
 
 def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> RuleHit:
-    """对 Write/Edit 的目标路径做 C 类检查；无上下文时 C 类跳过。"""
+    """对 Write/Edit 的目标路径做 C 类检查。
+
+    C-00（项目边界）与任务上下文解耦：只要 project_dir 已知，越界写入一律拒绝。
+    其余 C 类规则按原有顺序生效。
+    """
     ctx: Mapping[str, Any] = context or {}
     project_dir = _project_dir_of(ctx)
     resolved = _resolve(path, project_dir)
+
+    # C-00 路径边界：路径边界不是任务边界，没有 task 也必须挡住。
+    if project_dir is not None:
+        try:
+            root = Path(project_dir).expanduser().resolve()
+            resolved.relative_to(root)
+        except (ValueError, OSError):
+            return RuleHit(
+                "C-00", DENY,
+                f"拒绝写入 {resolved}：目标路径超出项目根目录 {project_dir}（路径穿越或绝对路径越界）。",
+                "把写入目标放回项目目录内；确需写项目外文件请人工执行，"
+                "不要通过 Agent 的 Write/Edit 工具绕过路径边界。",
+            )
+
     if project_dir is not None:
         rel = rel_posix(resolved, project_dir)
     else:

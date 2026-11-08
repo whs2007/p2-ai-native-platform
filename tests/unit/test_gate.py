@@ -4,8 +4,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 from specflow.artifacts.store import ArtifactStore
 from specflow.config import Settings
 from specflow.engine.gate import GateResult, check, check_artifact, summarize_upstream

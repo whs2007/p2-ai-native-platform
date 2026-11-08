@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from specflow.platforms.stub_server import make_server  # noqa: E402
+from specflow.platforms.stub_server import make_server
 
 
 def main() -> int:

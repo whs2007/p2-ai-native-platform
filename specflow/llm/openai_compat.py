@@ -17,7 +17,8 @@ import json
 import time
 import urllib.error
 import urllib.request
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from specflow.errors import LLMError
 from specflow.llm.base import (
@@ -26,7 +27,7 @@ from specflow.llm.base import (
     validate_payload,
     with_json_instruction,
 )
-from specflow.util import atomic_write_text
+from specflow.util import atomic_write_text, ensure_http_url
 
 __all__ = ["OpenAICompatClient"]
 
@@ -101,7 +102,8 @@ class OpenAICompatClient:
                     raise LLMError(
                         f"live LLM 输出未通过 JSON/schema 校验（已纠错重试 1 次）：{last_error}"
                     )
-                conversation = conversation + [
+                conversation = [
+                    *conversation,
                     {"role": "assistant", "content": text},
                     {
                         "role": "user",
@@ -178,7 +180,10 @@ class OpenAICompatClient:
         return payload
 
     def _post_json(self, payload: Mapping[str, Any]) -> dict[str, Any]:
-        url = str(self.settings.llm_base_url).rstrip("/") + "/chat/completions"
+        url = ensure_http_url(
+            str(self.settings.llm_base_url).rstrip("/") + "/chat/completions",
+            source="LLM_BASE_URL",
+        )
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         headers = {
             "Content-Type": "application/json",
@@ -189,7 +194,8 @@ class OpenAICompatClient:
             headers["Authorization"] = f"Bearer {api_key}"
         request = urllib.request.Request(url, data=body, headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(
+            # url 已由 ensure_http_url 校验协议；bandit 无法静态推断，故标 nosec
+            with urllib.request.urlopen(  # nosec B310
                 request, timeout=float(self.settings.llm_timeout_s)
             ) as response:
                 raw = response.read()
@@ -210,7 +216,7 @@ class OpenAICompatClient:
     @staticmethod
     def _read_error_body(exc: urllib.error.HTTPError) -> str:
         try:
-            raw = exc.read()
+            raw: Any = exc.read()
         except Exception:  # pragma: no cover - 防御性分支
             return str(exc)
         if isinstance(raw, bytes):
@@ -273,7 +279,7 @@ class OpenAICompatClient:
             ensure_ascii=False,
             sort_keys=True,
         )
-        return hashlib.sha1(material.encode("utf-8")).hexdigest()
+        return hashlib.sha1(material.encode("utf-8"), usedforsecurity=False).hexdigest()
 
     def _cache_path(self, cache_key: str):
         cache_dir = self.settings.cache_dir

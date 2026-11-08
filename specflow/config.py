@@ -5,9 +5,10 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.errors import UsageError
 
@@ -17,7 +18,12 @@ _TRUE = {"1", "true", "yes", "on"}
 _FALSE = {"0", "false", "no", "off"}
 
 
-def _as_bool(raw: Any, default: bool = False) -> bool:
+def _as_bool(raw: Any, default: bool = False, *, key: str = "") -> bool:
+    """解析布尔配置；非法值 fail-fast，绝不静默降级（审计 P2）。
+
+    以前 `SPECFLOW_ENTERPRISE=ture` 会悄悄变成 False，用户以为开了企业档
+    其实没开。现在直接报出配置项名与合法值。
+    """
     if raw is None or raw == "":
         return default
     if isinstance(raw, bool):
@@ -27,7 +33,14 @@ def _as_bool(raw: Any, default: bool = False) -> bool:
         return True
     if text in _FALSE:
         return False
-    return default
+    raise UsageError(
+        f"配置项 {key or '<未命名>'} 的布尔值非法：{raw!r}"
+        "（可选 1/true/yes/on 或 0/false/no/off）"
+    )
+
+
+def _bool_env(pick: Any, name: str, default: bool) -> bool:
+    return _as_bool(pick(name, "1" if default else "0"), default, key=name)
 
 
 def _as_float(raw: Any, default: float) -> float:
@@ -94,6 +107,21 @@ class Settings:
     platform_fixture: str | None = None
     git_branch_enabled: bool = False
     platform_root: Path = _PLATFORM_ROOT
+    staging_url: str = ""
+    org_secret: str = ""
+    org_dir: str = ""
+    org_enabled: bool = False
+    strict_gates: bool = False
+    static_checks: bool = False
+    enterprise: bool = False
+    audit_enabled: bool = False
+    enterprise_default_role: str = ""
+    retry_max: int = 2
+    retry_backoff_s: float = 0.05
+    breaker_threshold: int = 3
+    breaker_cooldown_s: float = 30.0
+    enterprise_timeout_s: float = 30.0
+    job_timeout_s: float = 0.0
 
     # ------------------------------------------------------------------ #
     # 派生路径
@@ -154,6 +182,15 @@ class Settings:
             return "live" if self.llm_api_key else "mock"
         return self.llm_mode
 
+    @property
+    def effective_static_checks(self) -> bool:
+        """静态门禁：显式开关、local 平台（真实执行）或企业级配置档下启用。"""
+        return self.static_checks or self.platform_mode == "local" or self.enterprise
+
+    @property
+    def enterprise_enabled(self) -> bool:
+        return bool(self.enterprise or self.audit_enabled)
+
     # ------------------------------------------------------------------ #
     # 构造
     # ------------------------------------------------------------------ #
@@ -162,7 +199,7 @@ class Settings:
         cls,
         project_dir: Path | str | None = None,
         overrides: Mapping[str, Any] | None = None,
-    ) -> "Settings":
+    ) -> Settings:
         overrides = dict(overrides or {})
         project = Path(
             project_dir
@@ -189,8 +226,8 @@ class Settings:
         if llm_mode not in {"auto", "live", "mock"}:
             raise UsageError(f"LLM_MODE 非法：{llm_mode}（可选 auto/live/mock）")
         platform_mode = str(pick("PLATFORM_MODE", "mock")).strip().lower()
-        if platform_mode not in {"mock", "live"}:
-            raise UsageError(f"PLATFORM_MODE 非法：{platform_mode}（可选 mock/live）")
+        if platform_mode not in {"mock", "live", "local"}:
+            raise UsageError(f"PLATFORM_MODE 非法：{platform_mode}（可选 mock/live/local）")
         platform_base_url = str(pick("PLATFORM_BASE_URL", "") or "").strip()
         platform_token = str(pick("PLATFORM_TOKEN", "") or "").strip()
         platform_timeout_s = _as_float(pick("PLATFORM_TIMEOUT_S", 10.0), 10.0)
@@ -207,6 +244,9 @@ class Settings:
                 raise UsageError(f"PLATFORM_MODE=live 需要配置 {' 和 '.join(missing)}")
 
         fixture = str(pick("SPECFLOW_PLATFORM_FIXTURE", "") or "").strip() or None
+        staging_url = str(pick("SPECFLOW_STAGING_URL", "") or "").strip()
+        org_secret = str(pick("SPECFLOW_ORG_SECRET", "") or "").strip()
+        org_dir = str(pick("SPECFLOW_ORG_DIR", "") or "").strip()
 
         return cls(
             project_dir=project,
@@ -221,19 +261,34 @@ class Settings:
             llm_model=str(pick("LLM_MODEL", "deepseek-chat")).strip(),
             llm_temperature=_as_float(pick("LLM_TEMPERATURE", 0.3), 0.3),
             llm_timeout_s=_as_float(pick("LLM_TIMEOUT_S", 60.0), 60.0),
-            llm_json_mode=_as_bool(pick("LLM_JSON_MODE", "1"), True),
-            llm_cache=_as_bool(pick("LLM_CACHE", "0"), False),
+            llm_json_mode=_bool_env(pick, "LLM_JSON_MODE", True),
+            llm_cache=_bool_env(pick, "LLM_CACHE", False),
             owner=str(pick("SPECFLOW_OWNER", "specflow-user")).strip() or "specflow-user",
-            strict_hooks=_as_bool(pick("SPECFLOW_STRICT_HOOKS", "0"), False),
+            strict_hooks=_bool_env(pick, "SPECFLOW_STRICT_HOOKS", False),
             max_rounds=_as_int(pick("SPECFLOW_MAX_ROUNDS", 3), 3),
             gate_repeat_limit=_as_int(pick("SPECFLOW_GATE_REPEAT_LIMIT", 3), 3),
             session_budget=_as_int(pick("SPECFLOW_SESSION_BUDGET", 900), 900),
             prompt_budget=_as_int(pick("SPECFLOW_PROMPT_BUDGET", 300), 300),
             platform_fixture=fixture,
-            git_branch_enabled=_as_bool(pick("SPECFLOW_GIT_BRANCH", "0"), False),
+            git_branch_enabled=_bool_env(pick, "SPECFLOW_GIT_BRANCH", False),
+            staging_url=staging_url,
+            org_secret=org_secret,
+            org_dir=org_dir,
+            org_enabled=_bool_env(pick, "SPECFLOW_ORG_ENABLED", False),
+            strict_gates=_bool_env(pick, "SPECFLOW_STRICT_GATES", False),
+            static_checks=_bool_env(pick, "SPECFLOW_STATIC_CHECKS", False),
+            enterprise=_bool_env(pick, "SPECFLOW_ENTERPRISE", False),
+            audit_enabled=_bool_env(pick, "SPECFLOW_AUDIT", False),
+            enterprise_default_role=str(pick("SPECFLOW_ENTERPRISE_ROLE", "") or "").strip(),
+            retry_max=_as_int(pick("SPECFLOW_RETRY_MAX", 2), 2),
+            retry_backoff_s=_as_float(pick("SPECFLOW_RETRY_BACKOFF_S", 0.05), 0.05),
+            breaker_threshold=_as_int(pick("SPECFLOW_BREAKER_THRESHOLD", 3), 3),
+            breaker_cooldown_s=_as_float(pick("SPECFLOW_BREAKER_COOLDOWN_S", 30.0), 30.0),
+            enterprise_timeout_s=_as_float(pick("SPECFLOW_ENTERPRISE_TIMEOUT_S", 30.0), 30.0),
+            job_timeout_s=_as_float(pick("SPECFLOW_JOB_TIMEOUT_S", 0.0), 0.0),
         )
 
-    def with_overrides(self, **kw: Any) -> "Settings":
+    def with_overrides(self, **kw: Any) -> Settings:
         unknown = set(kw) - {f.name for f in self.__dataclass_fields__.values()}
         if unknown:
             raise UsageError(f"未知配置项：{', '.join(sorted(unknown))}")

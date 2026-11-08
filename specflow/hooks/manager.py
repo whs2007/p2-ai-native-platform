@@ -17,7 +17,6 @@ from typing import Any
 
 from specflow.errors import HookError
 from specflow.hooks.protocol import (
-    EXIT_BLOCK,
     EXIT_OK,
     HookInput,
     HookOutcome,
@@ -158,7 +157,7 @@ def _record_trace(
 
 def _stamp_elapsed(outcome: HookOutcome, elapsed_ms: int) -> None:
     outcome.elapsed_ms = elapsed_ms
-    payload = outcome.payload
+    payload: Any = outcome.payload
     if not isinstance(payload, dict):
         return
     meta = payload.get("specflow")

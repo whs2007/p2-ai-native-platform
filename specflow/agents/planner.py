@@ -1,8 +1,9 @@
 """Planner：任务 → ≤8 步 TDD 计划（docs/07 §5.8）。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.agents.base import (
     AgentContext,
@@ -15,7 +16,7 @@ from specflow.agents.roles import assert_tool
 from specflow.errors import GateBlocked
 from specflow.output_schemas import OUTPUT_SCHEMAS
 
-__all__ = ["Planner", "PLAN_SCHEMA"]
+__all__ = ["PLAN_SCHEMA", "Planner"]
 
 PLAN_SCHEMA: Mapping[str, Any] = OUTPUT_SCHEMAS["tdd-plan"]
 MAX_STEPS = 8

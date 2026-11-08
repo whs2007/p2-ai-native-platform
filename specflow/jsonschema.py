@@ -4,7 +4,8 @@
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from specflow.errors import UsageError
 
@@ -70,7 +71,7 @@ def validate(data: Any, schema: Mapping[str, Any], *, path: str = "$") -> list[s
             for index, item in enumerate(data):
                 errors.extend(validate(item, item_schema, path=f"{path}[{index}]"))
     if isinstance(data, dict):
-        for key in schema.get("required", ()):  # type: ignore[arg-type]
+        for key in schema.get("required", ()):
             if key not in data:
                 errors.append(f"{path}: 缺少必填字段 {key}")
         properties = schema.get("properties") or {}

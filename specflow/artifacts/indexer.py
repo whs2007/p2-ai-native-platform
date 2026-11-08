@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from specflow.artifacts.store import Artifact, ArtifactStore
 from specflow.config import Settings
@@ -105,7 +105,7 @@ class Indexer:
     # ------------------------------------------------------------------ #
     # index.md
     # ------------------------------------------------------------------ #
-    def rebuild_markdown(self, store: ArtifactStore, state: "State") -> Path:
+    def rebuild_markdown(self, store: ArtifactStore, state: State) -> Path:
         data = self.load()
         lines: list[str] = [
             "# 项目知识索引",

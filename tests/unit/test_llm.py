@@ -16,10 +16,10 @@ from specflow.llm import (
     MockLLM,
     OpenAICompatClient,
     get_llm,
+    mock_data,
     reset_llm,
     set_llm_for_tests,
 )
-from specflow.llm import mock_data
 from specflow.output_schemas import OUTPUT_SCHEMAS
 
 CHAT_URL = "https://api.example.test/v1/chat/completions"
@@ -87,7 +87,7 @@ def _install_urlopen(monkeypatch, script: list[Any]) -> list[dict[str, Any]]:
     """按 script 顺序返回伪响应（异常直接 raise）；最后一个元素用于后续所有重试。"""
     calls: list[dict[str, Any]] = []
 
-    def fake_urlopen(request, timeout=None, *args, **kwargs):  # noqa: ANN001
+    def fake_urlopen(request, timeout=None, *args, **kwargs):
         body = json.loads(request.data.decode("utf-8")) if request.data else None
         calls.append(
             {
@@ -177,7 +177,7 @@ def test_mock_schema_mismatch_surfaces_fixture_problem():
 
 
 def test_mock_never_touches_network(monkeypatch):
-    def _boom(*args, **kwargs):  # noqa: ANN001
+    def _boom(*args, **kwargs):
         raise AssertionError("mock LLM 不应发起任何网络请求")
 
     monkeypatch.setattr(urllib.request, "urlopen", _boom)

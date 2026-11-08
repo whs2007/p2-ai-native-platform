@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from specflow.errors import ArtifactError, UsageError
 from specflow.util import atomic_write_text, now_iso, read_text
@@ -36,7 +37,7 @@ _NOISE_RE = re.compile(r"[\s，。；、：:;,.!?！？（）()\[\]【】\"'`*_\
 # ---------------------------------------------------------------------- #
 def apply_rules(
     agents_path: Path,
-    proposals: list[dict],
+    proposals: Sequence[Any],
     *,
     owner: str,
     source_req: str,
@@ -193,7 +194,7 @@ def _append_change_record(
     while insert_at < end and not lines[insert_at].strip():
         insert_at += 1
     record = f"- {new_version} ← 回灌 {'、'.join(added_ids)}（来源：需求 {source_req}）"
-    return lines[:insert_at] + [record] + lines[insert_at:]
+    return [*lines[:insert_at], record, *lines[insert_at:]]
 
 
 def _update_header(lines: list[str], new_version: str) -> str:

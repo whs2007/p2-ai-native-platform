@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from specflow.artifacts import schema as artifact_schema
 from specflow.artifacts.frontmatter import parse as parse_frontmatter
@@ -19,8 +21,8 @@ from specflow.artifacts.indexer import Indexer
 from specflow.artifacts.lock import FileLock
 from specflow.artifacts.store import Artifact, ArtifactStore
 from specflow.config import Settings
-from specflow.engine.gate import GateResult, check, summarize_upstream
-from specflow.engine.stages import Stage, load_stages
+from specflow.engine.gate import check
+from specflow.engine.stages import Stage
 from specflow.engine.state import StateStore
 from specflow.errors import (
     ArtifactError,
@@ -131,12 +133,22 @@ class StageRunner:
             self.state_store.save(self.state)
             self._trace(stage, "error", status="error", data={"error": exc.message})
             raise
+        except Exception as exc:
+            self.state.last_command = stage.command
+            self.state.updated_at = now_iso()
+            self.state_store.save(self.state)
+            detail = f"{type(exc).__name__}: {exc}"
+            self._trace(stage, "error", status="error", data={"error": detail})
+            raise UsageError(
+                f"{stage.command} 执行失败（{detail}）。",
+                hint="常见原因：LLM 输出缺少必需字段；设置 SPECFLOW_DEBUG=1 查看上游日志。",
+            ) from exc
 
     # ------------------------------------------------------------------ #
     # 门控
     # ------------------------------------------------------------------ #
     def _precheck(self, stage: Stage) -> None:
-        result = check(stage, self.store, self.state)
+        result = check(stage, self.store, self.state, strict=self.settings.strict_gates)
         if result.passed:
             return
         failures = self.state.record_gate_failure(stage.slug)
@@ -239,7 +251,10 @@ class StageRunner:
                 f"{name} 未通过产物校验，未登记：\n" + "\n".join(f"  - {item}" for item in problems)
             )
         self.indexer.register_artifact(artifact)
-        self.state.record_artifact(name, artifact.version, artifact.hash, artifact.status, stage.id)
+        self.state.record_artifact(
+            name, artifact.version, artifact.hash, artifact.status, stage.id,
+            approved_by=str(artifact.meta.get("approved_by") or ""),
+        )
         return artifact
 
     def _load(self, name: str) -> Artifact:
@@ -361,10 +376,19 @@ class StageRunner:
         agents_path = self.settings.project_dir / "AGENTS.md"
         self._write_agents_md(agents_path, profile)
         templates = self._extract_templates(profile)
+        # 组织级知识注入：从跨项目知识库取已验证规则，幂等写入 AGENTS.md §6
+        from specflow.org_knowledge import OrgStore
+
+        org = OrgStore.from_settings(self.settings)
+        org_info = org.inject_agents_md(agents_path)
         self._rebuild_index()
         self.state.advance(stage.id)
         notes = [f"AGENTS.md 已更新（命令基线 {len(profile['commands'])} 条）"]
         notes.append(f"templates/ 共 {len(templates)} 个：" + "、".join(templates))
+        if org_info.get("injected"):
+            notes.append(
+                f"组织知识库注入 {org_info['injected']} 条跨项目已验证规则（{org.summary().get('root')}）"
+            )
         return RunResult(
             stage.id,
             stage.command,
@@ -392,7 +416,7 @@ class StageRunner:
             language = _LANG_BY_SUFFIX.get(path.suffix.lower())
             if language:
                 counts[language] = counts.get(language, 0) + 1
-        language = max(counts, key=counts.get) if counts else "Unknown"
+        language = max(counts, key=lambda item: counts[item]) if counts else "Unknown"
 
         package_manager = "pip (pyproject.toml)" if (root / "pyproject.toml").exists() else "pip"
         if (root / "package.json").exists():
@@ -439,7 +463,11 @@ class StageRunner:
             {"purpose": "测试", "command": test_command},
             {"purpose": "安装", "command": "pip install -e ."},
         ]
-        if (root / "ruff.toml").exists() or "ruff" in read_text(root / "pyproject.toml") if (root / "pyproject.toml").exists() else False:
+        # 原写法是三元表达式吞掉 or，导致「ruff.toml 存在但无 pyproject」被误判。
+        has_ruff = (root / "ruff.toml").exists()
+        if not has_ruff and (root / "pyproject.toml").exists():
+            has_ruff = "ruff" in read_text(root / "pyproject.toml")
+        if has_ruff:
             commands.append({"purpose": "Lint", "command": "ruff check src tests"})
         else:
             commands.append({"purpose": "语法编译检查", "command": "python -m compileall -q src"})
@@ -638,6 +666,12 @@ class StageRunner:
     # ------------------------------------------------------------------ #
     def _run_prd_input(self, stage: Stage, args: dict[str, Any]) -> RunResult:
         doc_id = args.get("doc")
+        if doc_id and (
+            not re.fullmatch(r"[A-Za-z0-9._-]+", str(doc_id)) or ".." in str(doc_id)
+        ):
+            raise UsageError(
+                f"非法 doc_id：{doc_id!r}（只允许字母数字、点、下划线、连字符，且不允许 ..）"
+            )
         source_meta: dict[str, Any]
         if doc_id:
             claim = self.platform.docs_claim(doc_id, self.settings.owner)
@@ -652,7 +686,8 @@ class StageRunner:
                 sources_dir.mkdir(parents=True, exist_ok=True)
                 filename = str(download.get("filename") or f"{doc_id}.md")
                 suffix = Path(filename).suffix or ".md"
-                target = sources_dir / f"{doc_id}{suffix}"
+                safe_doc_id = re.sub(r"[^A-Za-z0-9._-]", "_", str(doc_id)).strip("._") or "document"
+                target = sources_dir / f"{safe_doc_id}{suffix}"
                 target.write_bytes(content)
                 source_text = content.decode("utf-8", "replace")
                 downloaded_to = rel_posix(target, self.settings.project_dir)
@@ -1007,6 +1042,8 @@ class StageRunner:
                 "verdict": verdict,
                 "needs_human": needs_human,
                 "summary": f"{len(outcomes)} 个任务，{rounds} 轮，{verdict}",
+                # 机器自批必须显式留痕；严格门控下不视为人工批准（审计 P0-6）。
+                "approved_by": "verifier:auto" if verdict == "pass" else "",
             },
             status="approved" if verdict == "pass" else "draft",
         )
@@ -1026,7 +1063,7 @@ class StageRunner:
             f"{stage.command} 完成：{len(outcomes)} 个任务，{rounds} 轮收敛，测试 {passed}/{total} 通过。\n"
             f"下一步：specflow run \"/qa-validate\"",
             artifacts=[artifact.name, "tdd-plan.md", "tdd-report.jsonl"],
-            details={"notes": [f"事件流：.spec/artifacts/tdd-report.jsonl"]},
+            details={"notes": ["事件流：.spec/artifacts/tdd-report.jsonl"]},
         )
 
     # ------------------------------------------------------------------ #
@@ -1066,9 +1103,15 @@ class StageRunner:
             rpc_status = "skipped"
             rpc_detail = "按 --skip-rpc 跳过"
         else:
+            # 通过用例数来自 tdd-report.md 附录的逐任务明细（顶层没有 passed 字段）。
+            # 真实 staging 会用这个值做交付校验，不能传 0 占位。
+            tdd_tasks = [item for item in (tdd_appendix.get("tasks") or []) if isinstance(item, dict)]
+            cases = sum(int(item.get("passed") or 0) for item in tdd_tasks)
+            if not cases:
+                cases = int(tdd_appendix.get("passed") or tdd_appendix.get("passed_count") or 0)
             rpc = platform.rpc_call(
                 "visit.import.validate",
-                {"feature_id": feature_id, "suite": "visit-import", "cases": int(tdd_appendix.get("passed") or 0)},
+                {"feature_id": feature_id, "suite": "visit-import", "cases": cases},
             )
             rpc_status = "passed" if rpc.get("ok") else "failed"
             rpc_detail = json.dumps(rpc.get("result") or rpc.get("error"), ensure_ascii=False)
@@ -1098,6 +1141,7 @@ class StageRunner:
                 "verdict": verdict,
                 "evidence": [f"{item['type']}:{item['status']}" for item in evidence],
                 "summary": f"单测 {unit['status']} / pipeline {pipeline_status} / rpc {rpc_status} → {verdict}",
+                "approved_by": "verifier:auto" if verdict == "pass" else "",
             },
             status="approved" if verdict == "pass" else "draft",
         )
@@ -1177,7 +1221,7 @@ class StageRunner:
             "reusable": data.get("reusable", []),
         }
         if args.get("dry_run"):
-            self.state.advance(stage.id)
+            # dry-run 不写产物，也绝不推进状态机（审计 P1-7）。
             return RunResult(
                 stage.id,
                 stage.command,

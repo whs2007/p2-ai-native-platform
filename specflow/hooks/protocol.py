@@ -64,7 +64,7 @@ class HookInput:
     source: str | None = None
 
     @classmethod
-    def from_stdin(cls) -> "HookInput":
+    def from_stdin(cls) -> HookInput:
         """读 stdin 的 JSON 事件；空/坏 JSON 抛 HookError（由 manager 降级）。"""
         try:
             text = _read_stdin_text()
@@ -81,7 +81,7 @@ class HookInput:
         return cls.from_payload(raw)
 
     @classmethod
-    def from_payload(cls, raw: dict[str, Any]) -> "HookInput":
+    def from_payload(cls, raw: dict[str, Any]) -> HookInput:
         """从已解析的 dict 构造（单元测试/进程内调用用）。"""
         if not isinstance(raw, dict):
             raise HookError("hook 载荷必须是对象")

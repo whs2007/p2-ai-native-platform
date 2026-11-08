@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.artifacts import ARTIFACT_STATUSES
 from specflow.artifacts.frontmatter import parse as parse_frontmatter
@@ -38,7 +39,7 @@ REQUIRED_COMMANDS: tuple[str, ...] = PREPARE_COMMANDS + MAIN_PHASES
 _DEFAULT_SKILLS_DIR = Path(__file__).resolve().parents[1] / "skills"
 _STAGE_IDS = set(STAGE_ORDER)
 #: {skills_dir: OrderedDict[command, Stage]}
-_CACHE: dict[Path, "OrderedDict[str, Stage]"] = {}
+_CACHE: dict[Path, OrderedDict[str, Stage]] = {}
 
 
 # ---------------------------------------------------------------------- #
@@ -74,7 +75,7 @@ class Stage:
 # ---------------------------------------------------------------------- #
 # 解析
 # ---------------------------------------------------------------------- #
-def load_stages(skills_dir: Path) -> "OrderedDict[str, Stage]":
+def load_stages(skills_dir: Path) -> OrderedDict[str, Stage]:
     """解析 `skills_dir/*/SKILL.md`，返回 `{command: Stage}`（按 9 个固定命令排序）。"""
     root = Path(skills_dir)
     if not root.is_dir():
@@ -106,7 +107,7 @@ def load_stages(skills_dir: Path) -> "OrderedDict[str, Stage]":
             f"阶段定义不完整：缺少 {'、'.join(missing)}（共需 {len(REQUIRED_COMMANDS)} 个阶段）"
         )
 
-    ordered: "OrderedDict[str, Stage]" = OrderedDict()
+    ordered: OrderedDict[str, Stage] = OrderedDict()
     for command in REQUIRED_COMMANDS:
         ordered[command] = parsed[command]
     for command in sorted(set(parsed) - set(REQUIRED_COMMANDS)):
@@ -215,7 +216,7 @@ def get_stage(command: str) -> Stage | None:
     return stages.get(normalized) if stages else None
 
 
-def _load_default_stages() -> "OrderedDict[str, Stage] | None":
+def _load_default_stages() -> OrderedDict[str, Stage] | None:
     root = Path(_DEFAULT_SKILLS_DIR)
     try:
         cached = _CACHE.get(root.resolve())

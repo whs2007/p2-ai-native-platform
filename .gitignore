@@ -44,6 +44,19 @@ fixtures/demo-repo.sandbox-quarantine/
 .DS_Store
 Thumbs.db
 
-# ===== 求职素材（不随公开仓库发布）=====
+# ===== 本地学习 / 过程记录 / 求职素材（一律不随公开仓库发布）=====
+# 约定：公开仓库只发布「项目本体」——源码、测试、fixtures、skills/templates、
+# 配置、CI、项目文档（docs/01-05、07-11）、流程图与精简版 README。
+# 下面这些文件仅保留在本地工作区，不删除、不改名、不上传。
+# 以后新增的学习笔记 / 评审记录 / 汇报稿统一放 _local-notes/。
+_local-notes/
 assets/02-简历截图.jpg
 docs/06-演示脚本.md
+docs/12-能力对齐与升级说明.md
+docs/13-企业级工程加固.md
+docs/14-架构全景与流程导览.md
+docs/14-架构全景与流程导览.html
+docs/15-阶段契约一致性加固记录.md
+docs/.workbuddy/
+*.wbapp_*.genie
+*.genie

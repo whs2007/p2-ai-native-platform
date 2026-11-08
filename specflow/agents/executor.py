@@ -1,8 +1,9 @@
 """Executor：在任务声明范围内写实现（docs/07 §5.8）。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.agents.base import (
     AgentContext,
@@ -15,7 +16,7 @@ from specflow.errors import GateBlocked
 from specflow.output_schemas import OUTPUT_SCHEMAS
 from specflow.util import atomic_write_text
 
-__all__ = ["Executor", "IMPL_SCHEMA"]
+__all__ = ["IMPL_SCHEMA", "Executor"]
 
 IMPL_SCHEMA: Mapping[str, Any] = OUTPUT_SCHEMAS["tdd-impl"]
 

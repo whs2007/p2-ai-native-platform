@@ -7,22 +7,23 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from specflow.errors import LLMError
 from specflow.util import estimate_tokens
 
 __all__ = [
-    "LLMResult",
-    "LLMClient",
     "JSON_ONLY_INSTRUCTION",
+    "LLMClient",
+    "LLMResult",
+    "build_usage",
     "json_only_instruction",
-    "strip_code_fence",
     "parse_json_object",
+    "strip_code_fence",
     "validate_payload",
     "with_json_instruction",
-    "build_usage",
 ]
 
 
@@ -110,7 +111,7 @@ def parse_json_object(text: str, *, source: str = "LLM") -> dict[str, Any]:
                     f"{source} 返回的不是合法 JSON：{exc}；内容前 200 字：{preview}"
                 ) from exc
         else:
-            raise LLMError(f"{source} 返回的不是合法 JSON：内容前 200 字：{preview}")
+            raise LLMError(f"{source} 返回的不是合法 JSON：内容前 200 字：{preview}") from None
     if not isinstance(data, dict):
         raise LLMError(
             f"{source} 返回的 JSON 顶层必须是对象，实际是 {type(data).__name__}；"

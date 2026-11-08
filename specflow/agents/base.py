@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.errors import GateBlocked, LLMError, UsageError
 from specflow.llm.base import LLMClient
@@ -19,12 +20,12 @@ __all__ = [
     "AgentResult",
     "BaseAgent",
     "ScopeDecision",
-    "normalize_rel_path",
-    "task_file_set",
-    "check_scope",
-    "ensure_scope",
     "artifact_brief",
     "artifact_section",
+    "check_scope",
+    "ensure_scope",
+    "normalize_rel_path",
+    "task_file_set",
 ]
 
 

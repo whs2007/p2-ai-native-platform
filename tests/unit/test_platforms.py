@@ -7,7 +7,6 @@ PRD/领域素材）、§6（`/project-init` 画像素材）与 AC-02/AC-03/AC-19
 """
 from __future__ import annotations
 
-import copy
 import json
 import re
 import shutil

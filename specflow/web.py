@@ -5,30 +5,38 @@
 - 执行阶段命令（子进程跑 `specflow run ...`，SSE 实时日志）。
 - 人工门控 approve/reject/supersede/revise、初始化、自检。
 
-安全：默认只绑定 127.0.0.1；阶段命令走白名单校验；产物/ Trace 读取做路径穿越防护。
+安全：默认只绑定 127.0.0.1；绑定其它地址必须显式 `--allow-remote`；启动时生成
+一次性访问令牌（写进 URL + HttpOnly Cookie），所有 API 请求校验令牌；阶段命令走
+白名单校验；产物 / Trace 读取做路径穿越防护。
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
+import hmac
 import io
 import json
 import logging
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
 import threading
 import webbrowser
+from collections.abc import Iterator
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Iterator
-from urllib.parse import parse_qs, urlparse
+from typing import Any
+from urllib.parse import parse_qs, quote, urlparse
 
 from specflow import __version__
 from specflow.config import Settings
-from specflow.errors import SpecflowError
+from specflow.errors import SpecflowError, UsageError
+
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 log = logging.getLogger(__name__)
 
@@ -47,8 +55,8 @@ _CONTENT_TYPES = {
 # 数据聚合
 # --------------------------------------------------------------------------- #
 def build_state_payload(settings: Settings, *, check: bool = False) -> dict[str, Any]:
-    from specflow.engine.status import collect_status
     from specflow.engine.stages import load_stages
+    from specflow.engine.status import collect_status
 
     state_exists = settings.state_path.exists()
     report = collect_status(settings, check=check) if state_exists else _empty_report(settings)
@@ -174,7 +182,7 @@ def _empty_report(settings: Settings) -> dict[str, Any]:
 def list_trace_files(settings: Settings) -> list[dict[str, Any]]:
     if not settings.traces_dir.is_dir():
         return []
-    items = []
+    items: list[dict[str, Any]] = []
     for path in settings.traces_dir.glob("*.jsonl"):
         try:
             stat = path.stat()
@@ -221,7 +229,7 @@ def read_artifact(settings: Settings, name: str) -> dict[str, Any]:
     store = ArtifactStore(settings)
     try:
         artifact = store.load(name)
-    except Exception:  # noqa: BLE001 - 统一转成可读错误
+    except Exception:
         raise FileNotFoundError(name) from None
     return {
         "name": artifact.name,
@@ -275,7 +283,8 @@ def run_stage_events(settings: Settings, command_line: str) -> Iterator[dict[str
         bufsize=1,
         env=env,
     )
-    assert proc.stdout is not None
+    if proc.stdout is None:  # pragma: no cover - PIPE 已强制，仅防御
+        raise SpecflowError("子进程 stdout 不可用，无法流式输出日志")
     try:
         for line in proc.stdout:
             yield {"type": "log", "line": line.rstrip("\n")}
@@ -325,7 +334,8 @@ def run_cli_events(settings: Settings, command_line: str) -> Iterator[dict[str, 
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         text=True, encoding="utf-8", errors="replace", bufsize=1, env=env,
     )
-    assert proc.stdout is not None
+    if proc.stdout is None:  # pragma: no cover - PIPE 已强制，仅防御
+        raise SpecflowError("子进程 stdout 不可用，无法流式输出日志")
     try:
         for line in proc.stdout:
             yield {"type": "log", "line": line.rstrip("\n")}
@@ -339,10 +349,32 @@ def run_cli_events(settings: Settings, command_line: str) -> Iterator[dict[str, 
 # --------------------------------------------------------------------------- #
 class Handler(BaseHTTPRequestHandler):
     settings: Settings
+    access_token: str = ""
     protocol_version = "HTTP/1.1"
 
-    def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+    def log_message(self, fmt: str, *args: Any) -> None:
         log.debug("%s - %s", self.address_string(), fmt % args)
+
+    # ---- 访问令牌（审计 P1-16）----
+    def _cookie_token(self) -> str:
+        try:
+            jar = SimpleCookie()
+            jar.load(self.headers.get("Cookie") or "")
+            morsel = jar.get("specflow_token")
+            return str(morsel.value) if morsel else ""
+        except Exception:
+            return ""
+
+    def _authorized(self) -> bool:
+        expected = str(getattr(self, "access_token", "") or "")
+        if not expected:
+            return True  # 仅 make_server(token="") 显式禁用，供本地测试使用
+        supplied = str(self.headers.get("X-Specflow-Token") or "")
+        if not supplied:
+            supplied = parse_qs(urlparse(self.path).query).get("token", [""])[0]
+        if not supplied:
+            supplied = self._cookie_token()
+        return hmac.compare_digest(str(supplied), expected)
 
     # ---- 基础响应 ----
     def _json(self, payload: Any, status: int = 200) -> None:
@@ -368,12 +400,17 @@ class Handler(BaseHTTPRequestHandler):
         return data if isinstance(data, dict) else {}
 
     # ---- 路由 ----
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._authorized():
+            return self._error("未授权：需要 Web 访问令牌", status=401)
         try:
             if path == "/":
-                return self._static("index.html")
+                raw = parse_qs(parsed.query).get("token", [""])[0]
+                expected = str(getattr(self, "access_token", "") or "")
+                cookie = str(raw) if raw and hmac.compare_digest(str(raw), expected) else None
+                return self._static("index.html", set_cookie=cookie)
             if path.startswith("/static/"):
                 return self._static(path[len("/static/"):])
             if path == "/api/health":
@@ -406,12 +443,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._error("Not Found", status=404)
         except (ValueError, FileNotFoundError) as exc:
             return self._error(str(exc), status=400)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.exception("GET %s failed", path)
             return self._error(f"{type(exc).__name__}: {exc}", status=500)
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         path = urlparse(self.path).path
+        if not self._authorized():
+            return self._error("未授权：需要 Web 访问令牌", status=401)
         try:
             body = self._body()
             if path == "/api/gate":
@@ -423,12 +462,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._error("Not Found", status=404)
         except (ValueError, json.JSONDecodeError) as exc:
             return self._error(str(exc), status=400)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.exception("POST %s failed", path)
             return self._error(f"{type(exc).__name__}: {exc}", status=500)
 
     # ---- 静态文件 ----
-    def _static(self, relative: str) -> None:
+    def _static(self, relative: str, *, set_cookie: str | None = None) -> None:
         target = (STATIC_DIR / relative).resolve()
         if STATIC_DIR not in target.parents and target != STATIC_DIR:
             return self._error("非法路径", status=400)
@@ -439,6 +478,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", _CONTENT_TYPES.get(target.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        if set_cookie:
+            self.send_header(
+                "Set-Cookie",
+                f"specflow_token={set_cookie}; Path=/; HttpOnly; SameSite=Strict",
+            )
         self.end_headers()
         self.wfile.write(data)
 
@@ -482,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
 
         def send(payload: dict[str, Any]) -> None:
             self.wfile.write(
-                f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+                f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
             )
             self.wfile.flush()
 
@@ -491,7 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                 send(event)
         except (BrokenPipeError, ConnectionResetError):
             return
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             log.exception("run failed")
             send({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
 
@@ -499,20 +543,53 @@ class Handler(BaseHTTPRequestHandler):
 # --------------------------------------------------------------------------- #
 # 启动
 # --------------------------------------------------------------------------- #
-def make_server(settings: Settings, host: str = "127.0.0.1", port: int = 8030) -> ThreadingHTTPServer:
-    handler = type("SpecflowWebHandler", (Handler,), {"settings": settings})
-    return ThreadingHTTPServer((host, port), handler)
+def make_server(
+    settings: Settings,
+    host: str = "127.0.0.1",
+    port: int = 8030,
+    *,
+    token: str | None = None,
+    allow_remote: bool = False,
+) -> ThreadingHTTPServer:
+    """创建控制台服务；默认生成一次性令牌并强制校验，默认拒绝非本机绑定。"""
+    if host not in _LOCAL_HOSTS and not allow_remote:
+        raise UsageError(
+            f"拒绝绑定 {host}：控制台默认仅本机可访问。"
+            "确需远程访问请显式加 --allow-remote，并确保网络可信、令牌不泄露。"
+        )
+    access_token = secrets.token_urlsafe(24) if token is None else str(token)
+    handler = type(
+        "SpecflowWebHandler",
+        (Handler,),
+        {"settings": settings, "access_token": access_token},
+    )
+    server = ThreadingHTTPServer((host, port), handler)
+    server.access_token = access_token  # type: ignore[attr-defined]
+    return server
 
 
-def serve(settings: Settings, *, host: str = "127.0.0.1", port: int = 8030, open_browser: bool = False) -> None:
-    server = make_server(settings, host, port)
+def serve(
+    settings: Settings,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8030,
+    open_browser: bool = False,
+    allow_remote: bool = False,
+) -> None:
+    server = make_server(settings, host, port, allow_remote=allow_remote)
+    token = str(getattr(server, "access_token", "") or "")
     url = f"http://{host}:{server.server_address[1]}/"
-    print(f"[specflow] web 控制台: {url}")
+    login_url = f"{url}?token={quote(token)}" if token else url
+    print(f"[specflow] web 控制台: {login_url}")
+    print("[specflow] 访问令牌已包含在 URL 中；首次打开会写入 HttpOnly Cookie，"
+          "也可改用请求头 X-Specflow-Token")
     print(f"[specflow] 目标仓库: {settings.project_dir}（模式 {settings.effective_llm_mode}）")
+    if host not in _LOCAL_HOSTS:
+        print("[specflow] 警告：已绑定非本机地址，请确认所在网络可信")
     if not settings.state_path.exists():
         print("[specflow] 尚未初始化：可点击页面上的“初始化”，或先运行 specflow init")
     if open_browser:
-        threading.Timer(0.4, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.4, lambda: webbrowser.open(login_url)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

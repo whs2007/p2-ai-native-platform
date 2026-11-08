@@ -44,7 +44,7 @@ class StubPlatformServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, address: tuple[str, int], token: str = "dev-token") -> None:
+    def __init__(self, address: tuple[str, int], token: str = "dev-token") -> None:  # nosec B107
         super().__init__(address, _StubHandler)
         self.token = token
         self.docs = _read("docs_shuttle")
@@ -130,10 +130,10 @@ class _StubHandler(BaseHTTPRequestHandler):
             raise ValueError("请求体必须是 JSON 对象")
         return value
 
-    def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler 约定
+    def do_GET(self) -> None:
         self._dispatch("GET")
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         self._dispatch("POST")
 
     def _dispatch(self, method: str) -> None:
@@ -298,7 +298,7 @@ class _StubHandler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not_found", "message": path})
 
 
-def make_server(host: str = "127.0.0.1", port: int = 0, token: str = "dev-token", verbose: bool = False) -> StubPlatformServer:
+def make_server(host: str = "127.0.0.1", port: int = 0, token: str = "dev-token", verbose: bool = False) -> StubPlatformServer:  # nosec B107
     server = StubPlatformServer((host, port), token=token)
     server.verbose = verbose  # type: ignore[attr-defined]
     return server

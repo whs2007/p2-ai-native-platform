@@ -88,22 +88,57 @@ def test_artifact_and_trace_path_safety(tmp_path):
 def test_http_server_smoke(tmp_path):
     settings = make_settings(tmp_path)
     server = make_server(settings, port=0)
+    token = server.access_token
+    headers = {"X-Specflow-Token": token}
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def get(path: str, auth: bool = True):
+        request = urllib.request.Request(base + path, headers=headers if auth else {})
+        return urllib.request.urlopen(request, timeout=5)
+
     try:
-        with urllib.request.urlopen(base + "/", timeout=5) as response:
+        with get(f"/?token={token}") as response:
             html = response.read().decode("utf-8")
+            assert "specflow_token=" in response.headers.get("Set-Cookie", "")
         assert response.status == 200 and "specflow" in html
 
-        with urllib.request.urlopen(base + "/api/state", timeout=5) as response:
+        with get("/api/state") as response:
             payload = json.loads(response.read().decode("utf-8"))
         assert payload["project"] == str(tmp_path)
 
-        with urllib.request.urlopen(base + "/api/health", timeout=5) as response:
+        with get("/api/health") as response:
             health = json.loads(response.read().decode("utf-8"))
         assert health["ok"] is True
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_web_api_requires_access_token(tmp_path):
+    import urllib.error
+
+    server = make_server(make_settings(tmp_path), port=0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(base + "/api/state", timeout=5)
+        assert exc.value.code == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_remote_bind_requires_explicit_opt_in(tmp_path):
+    from specflow.errors import UsageError
+
+    with pytest.raises(UsageError, match="allow-remote"):
+        make_server(make_settings(tmp_path), host="0.0.0.0", port=0)
+    server = make_server(make_settings(tmp_path), port=0, allow_remote=True)
+    assert server.access_token
+    server.server_close()

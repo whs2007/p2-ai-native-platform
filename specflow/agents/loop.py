@@ -17,9 +17,10 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from specflow.agents.base import (
     AgentContext,
@@ -226,6 +227,28 @@ class TDDRunner:
 
             started = time.monotonic()
             last_result = self.verifier.run(ctx, test_paths)
+            # 静态质量门禁：pytest 之外再查语法与危险调用，失败同样触发 TDD 回流（G6）
+            if getattr(self.settings, "effective_static_checks", False) and last_result.get("passed"):
+                from specflow.agents.static_check import check_implementation
+
+                static_issues = check_implementation(project_dir, impl_paths)
+                last_result["static_checks"] = {
+                    "enabled": True,
+                    "passed": not static_issues,
+                    "issues": len(static_issues),
+                }
+                if static_issues:
+                    last_result["passed"] = False
+                    last_result["failure_items"] = list(last_result.get("failure_items") or []) + static_issues
+                    self._emit(
+                        events,
+                        round_no=round_no,
+                        role="verifier",
+                        event="static_fail",
+                        failure_items=[str(item.get("case", "")) for item in static_issues],
+                        elapsed_ms=_elapsed_ms(started),
+                        tokens=0,
+                    )
             event_name = "pass" if last_result.get("passed") else "fail"
             self._emit(
                 events,

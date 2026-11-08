@@ -67,12 +67,28 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
                 + (f"；缺少 {'/'.join(missing)}" if missing else ""),
             )
         )
+    elif platform_mode == "local":
+        root = settings.spec_dir / "platform"
+        checks.append(
+            CheckItem(
+                "platform_mode",
+                "PASS",
+                f"local（真跑 CI / 真发 staging RPC / HMAC 身份令牌）；证据目录 {root}",
+            )
+        )
+        checks.append(
+            CheckItem(
+                "local_identity",
+                "PASS" if (root / "identity.json").is_file() else "FAIL",
+                f"身份令牌 {root / 'identity.json'}",
+            )
+        )
     else:
         checks.append(
             CheckItem(
                 "platform_mode",
                 "PASS" if platform_mode == "mock" else "FAIL",
-                f"{platform_mode}（mock=本地 JSON，live=HTTP 适配层）",
+                f"{platform_mode}（mock=本地 JSON，live=HTTP 适配层，local=本地真实执行）",
             )
         )
 
@@ -91,7 +107,7 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
 
             StateStore(spec_path).load()
             checks.append(CheckItem("spec_init", "PASS", str(settings.spec_dir)))
-        except Exception as exc:  # noqa: BLE001 - doctor 的职责就是把损坏变成可读结论
+        except Exception as exc:
             checks.append(
                 CheckItem(
                     "spec_init",
@@ -126,6 +142,26 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
         )
     )
 
+    # 内置降级表与 SKILL.md 必须逐字段一致，否则降级态会用旧规则放宽门控
+    from specflow.hooks._support import verify_stage_defs
+
+    consistency = verify_stage_defs(settings.skills_dir)
+    drift = consistency["drift"]
+    drift_text = ""
+    if drift:
+        sample = "、".join(f"{item['command']}.{item['field']}" for item in drift[:4])
+        drift_text = f"；漂移 {sample}" + ("…" if len(drift) > 4 else "")
+    if consistency["error"]:
+        drift_text += f"；解析失败：{consistency['error']}"
+    checks.append(
+        CheckItem(
+            "stage_defs_consistency",
+            "PASS" if consistency["ok"] else "FAIL",
+            f"内置降级表 vs SKILL.md：校验 {consistency['checked']} 阶段 / "
+            f"{len(drift)} 处漂移{drift_text}",
+        )
+    )
+
     fixture = settings.fixture_repo
     checks.append(
         CheckItem(
@@ -156,6 +192,39 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
 
     writable = _check_writable(project)
     checks.append(CheckItem("writable", "PASS" if writable else "FAIL", "项目目录可写" if writable else "项目目录不可写"))
+
+    from specflow.enterprise.runtime import maybe_runtime
+
+    runtime = maybe_runtime(settings)
+    if runtime is not None:
+        audit = runtime.audit.verify()
+        checks.append(
+            CheckItem(
+                "enterprise_profile",
+                "PASS",
+                f"企业级配置档（RBAC={'强制' if runtime.rbac_enforced else '仅审计'}，"
+                f"签名密钥 {len(runtime.registry.secrets())} 把，撤销 jti {len(runtime.registry.revocations())} 个）",
+            )
+        )
+        checks.append(
+            CheckItem(
+                "audit_chain",
+                "PASS" if audit["ok"] else "FAIL",
+                f"{audit['count']} 条事件，head seq={audit['head']['seq']}"
+                + (f"；断点 #{audit['broken_at']} {audit['reason']}" if not audit["ok"] else "；链完整"),
+            )
+        )
+        open_breakers = [key for key, value in runtime.circuits.snapshot().items() if value["state"] == "open"]
+        checks.append(
+            CheckItem(
+                "circuit_breakers",
+                "FAIL" if open_breakers else "PASS",
+                f"打开中的熔断：{'、'.join(open_breakers) if open_breakers else '无'}",
+            )
+        )
+        checks.append(CheckItem("job_state_machine", "PASS", f"作业分布 {runtime.jobs.snapshot()['by_state'] or '无作业'}"))
+    else:
+        checks.append(CheckItem("enterprise_profile", "PASS", "未启用（SPECFLOW_ENTERPRISE=1 开启）"))
 
     pytest_available = importlib.util.find_spec("pytest") is not None
     checks.append(

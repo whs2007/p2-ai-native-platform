@@ -7,9 +7,10 @@ import math
 import os
 import re
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from specflow.errors import UsageError
 
@@ -154,6 +155,32 @@ def rel_posix(path: Path, base: Path) -> str:
         return path.resolve().relative_to(base.resolve()).as_posix()
     except ValueError:
         return path.resolve().as_posix()
+
+
+# ---------------------------------------------------------------------- #
+# 网络入口守卫
+# ---------------------------------------------------------------------- #
+_ALLOWED_URL_SCHEMES = frozenset({"http", "https"})
+
+
+def ensure_http_url(url: str, *, source: str = "URL") -> str:
+    """校验出网地址只能是 http/https。
+
+    `urllib.request.urlopen` 默认接受 `file:` / `ftp:` / 自定义 handler，
+    一旦 base_url 来自配置文件或平台返回值，就可能被 `file:///etc/passwd`
+    之类的地址读本地文件（bandit B310）。这里在调用前统一挡掉。
+    """
+    text = str(url or "").strip()
+    if not text:
+        raise UsageError(f"{source} 为空，无法发起请求。")
+    scheme = text.split("://", 1)[0].strip().lower() if "://" in text else ""
+    if scheme not in _ALLOWED_URL_SCHEMES:
+        raise UsageError(
+            f"{source} 的协议不受支持：{text[:80]!r}"
+            f"（只允许 {'/'.join(sorted(_ALLOWED_URL_SCHEMES))}）。",
+            hint="检查 PLATFORM_BASE_URL / LLM_BASE_URL 等配置，不要指向 file:// 或本地路径。",
+        )
+    return text
 
 
 # ---------------------------------------------------------------------- #

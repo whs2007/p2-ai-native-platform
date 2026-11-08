@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import traceback
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from specflow import __version__
 from specflow.config import Settings
@@ -18,6 +21,13 @@ from specflow.errors import NeedsHuman, SpecflowError, UsageError
 from specflow.util import dump_json, load_json, parse_kv_flags, read_text
 
 HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")
+
+_AUDIT_STATUS_LABEL = {
+    "intact": "完整",
+    "empty": "空链（尚未写入事件）",
+    "missing": "缺失（疑似被整体清除或回滚）",
+    "broken": "已损坏",
+}
 
 _MINIMAL_AGENTS = """# AGENTS.md — {repo} 基线规则
 
@@ -101,8 +111,232 @@ def build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--port", type=int, default=8030, help="端口（默认 8030）")
     p_web.add_argument("--project", default=None, help="目标仓库路径（默认当前目录）")
     p_web.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
+    p_web.add_argument("--allow-remote", action="store_true",
+                       help="允许绑定非 127.0.0.1 地址（控制台已强制访问令牌，仍不建议公网暴露）")
     p_web.set_defaults(func=cmd_web)
+
+    p_auth = sub.add_parser("auth", help="本地身份令牌（SSO 统一身份的等价实现）")
+    auth_sub = p_auth.add_subparsers(dest="auth_action", required=True)
+    p_issue = auth_sub.add_parser("issue", help="签发 HMAC-SHA256 身份令牌")
+    p_issue.add_argument("--as", dest="as_user", default=None, help="操作人名（默认取 SPECFLOW_OWNER）")
+    p_issue.add_argument("--role", action="append", default=None, help="角色，可重复（默认 developer/gate-approver）")
+    p_issue.add_argument("--ttl", type=int, default=86400, help="有效期秒数（默认 86400）")
+    p_issue.add_argument("--show-token", action="store_true",
+                         help="在终端明文回显令牌（默认只写文件，避免进入 shell history）")
+    p_issue.set_defaults(func=cmd_auth_issue)
+
+    p_org = sub.add_parser("org", help="组织级工程知识库（跨项目规则复用）")
+    p_org.add_argument("--json", action="store_true", help="输出 JSON")
+    p_org.set_defaults(func=cmd_org_show)
+
+    p_audit = sub.add_parser("audit", help="防篡改审计链：校验完整性 / 增量校验 / 归档 / 查看事件")
+    p_audit.add_argument("--verify", action="store_true", help="校验链完整性（默认执行）")
+    p_audit.add_argument("--from-seq", dest="from_seq", type=int, default=None,
+                         help="从第 N 条开始增量校验（跳过此前区间的哈希计算）")
+    p_audit.add_argument("--rotate", action="store_true", help="归档最老分片（配合 --keep）")
+    p_audit.add_argument("--keep", type=int, default=5, help="--rotate 时保留的分片数（默认 5）")
+    p_audit.add_argument("--tail", type=int, default=8, help="展示最近 N 条事件")
+    p_audit.add_argument("--json", action="store_true", help="输出 JSON")
+    p_audit.set_defaults(func=cmd_audit_show)
+
+    p_ent = sub.add_parser("enterprise", help="企业级配置档：RBAC / 熔断 / 幂等 / 作业 / 审计")
+    p_ent.add_argument("--json", action="store_true", help="输出 JSON")
+    p_ent.set_defaults(func=cmd_enterprise_show)
+
+    p_revoke = auth_sub.add_parser("revoke", help="按 jti 撤销身份令牌（撤销后审批一律拒绝）")
+    p_revoke.add_argument("--jti", required=True, help="令牌 jti")
+    p_revoke.add_argument("--reason", default="", help="撤销原因")
+    p_revoke.add_argument("--as", dest="as_user", default=None, help="操作人")
+    p_revoke.set_defaults(func=cmd_auth_revoke)
+
+    p_rotate = auth_sub.add_parser("rotate", help="轮换签名密钥（旧密钥保留用于验签）")
+    p_rotate.add_argument("--as", dest="as_user", default=None, help="操作人")
+    p_rotate.set_defaults(func=cmd_auth_rotate)
     return parser
+
+
+def cmd_auth_issue(args: argparse.Namespace, settings: Settings) -> int:
+    """签发并落盘本地身份令牌；显式 `--as` / `--role` 便于演示不同审批人。"""
+    from specflow import auth
+    from specflow.enterprise.runtime import maybe_runtime
+    from specflow.util import atomic_write_text
+
+    runtime = maybe_runtime(settings)
+    secret_file = settings.spec_dir / "platform" / "identity.key"
+    if runtime is not None:
+        runtime.bootstrap_secret()
+        kid, secret = runtime.registry.active()
+    else:
+        kid = None
+        secret = (
+            str(settings.org_secret).encode("utf-8")
+            if settings.org_secret
+            else auth.load_or_create_secret(secret_file)
+        )
+    claims = auth.default_claims(settings)
+    if args.as_user:
+        name = str(args.as_user).strip()
+        claims["name"] = name
+        claims["display_name"] = name
+        claims["user_id"] = name.replace(" ", ".").lower()
+        claims["email"] = f"{claims['user_id']}@local.specflow"
+    if args.role:
+        claims["roles"] = [str(item) for item in args.role]
+    if runtime is not None:
+        claims["jti"] = runtime.registry.new_jti()
+        claims["kid"] = str(kid)
+    token = auth.issue_token(claims, secret, ttl_s=max(1, int(args.ttl)), kid=kid)
+    path = auth.identity_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps({"token": token, **claims}, ensure_ascii=False, indent=2))
+    try:  # 身份令牌文件仅本人可读
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    print(f"[specflow] 已签发身份令牌（有效期 {args.ttl}s）")
+    print(f"  操作人：{claims['name']} ｜ 角色：{', '.join(claims['roles'])}")
+    print(f"  令牌文件：{path}")
+    if getattr(args, "show_token", False):
+        print(f"  PLATFORM_TOKEN={token}")
+    else:
+        print("  令牌已落盘，默认不回显（避免进入 shell history）；需要明文请加 --show-token")
+    if runtime is not None:
+        runtime.audit.emit(
+            action="identity.issue",
+            actor=claims["name"],
+            roles=claims["roles"],
+            detail={"jti": claims.get("jti", ""), "kid": str(kid or ""), "ttl": args.ttl},
+        )
+        print(f"  jti：{claims.get('jti', '—')} ｜ kid：{kid}")
+    return 0
+
+
+def cmd_org_show(args: argparse.Namespace, settings: Settings) -> int:
+    """查看组织知识库：已验证规则、来源项目、待审冲突。"""
+    from specflow.org_knowledge import OrgStore
+
+    org = OrgStore.from_settings(settings)
+    data = {
+        "enabled": org.enabled,
+        "root": str(org.root),
+        **org.summary(),
+        "rules": org.rules(limit=20),
+        "pending_conflicts": org.conflicts(),
+    }
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+    state = "启用" if org.enabled else "未启用（SPECFLOW_ORG_ENABLED=1 或 PLATFORM_MODE=local 开启）"
+    print(f"[specflow] 组织知识库：{state} ｜ 路径：{org.root}")
+    print(f"  已验证规则：{data.get('rule_count', 0)} 条 ｜ 来源项目：{', '.join(data.get('projects') or []) or '—'}")
+    print(f"  待审冲突：{len(data['pending_conflicts'])} 条")
+    for rule in data["rules"]:
+        print(f"  - {rule.get('id')} {rule.get('text')}（来自 {rule.get('source_project')}）")
+    return 0
+
+
+def cmd_audit_show(args: argparse.Namespace, settings: Settings) -> int:
+    """校验 hash-chain 并展示最近事件；链损坏时返回退出码 2。"""
+    from specflow.enterprise.audit import AuditLog
+
+    log = AuditLog.from_settings(settings)
+    if not log.enabled:
+        print("[specflow] 审计链未启用（SPECFLOW_ENTERPRISE=1 或 SPECFLOW_AUDIT=1 开启）")
+        return 0
+    rotation = None
+    if getattr(args, "rotate", False):
+        rotation = log.rotate(getattr(args, "keep", 5))
+    report = log.verify(from_seq=getattr(args, "from_seq", None))
+    data = {"enabled": True, **report, "rotation": rotation, "recent": log.tail(args.tail)}
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        return 0 if report["ok"] else 2
+    label = _AUDIT_STATUS_LABEL.get(report["status"], report["status"])
+    print(f"[specflow] 审计链：{label} ｜ {report['count']} 条（本次校验 {report['verified']} 条） ｜ {log.chain_path}")
+    print(f"  外部锚点：seq={report['anchor']['seq']} ｜ {log.anchor_path}")
+    if rotation:
+        print(f"  归档：删除 {rotation['removed']} 个分片，保留 {rotation['kept']} 个，base_seq={rotation['base_seq']}")
+    if not report["ok"]:
+        print(f"  断点：#{report['broken_at']} {report['reason']}")
+    for event in data["recent"]:
+        print(
+            f"  #{event.get('seq')} {event.get('action')} [{event.get('outcome')}] "
+            f"{event.get('actor')} → {event.get('resource') or '—'}"
+        )
+    return 0 if report["ok"] else 2
+
+
+def cmd_enterprise_show(args: argparse.Namespace, settings: Settings) -> int:
+    """企业级配置档快照：权限、密钥、熔断、幂等、作业、审计链。"""
+    from specflow.enterprise.runtime import maybe_runtime
+
+    runtime = maybe_runtime(settings)
+    data: dict[str, Any] = runtime.snapshot() if runtime is not None else {
+        "enabled": False,
+        "hint": "SPECFLOW_ENTERPRISE=1 开启（单独开审计用 SPECFLOW_AUDIT=1）",
+    }
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
+        return 0
+    if not data.get("enabled"):
+        print(f"[specflow] 企业级配置档未启用：{data['hint']}")
+        return 0
+    print(
+        f"[specflow] 企业级配置档：RBAC={'强制' if data['rbac_enforced'] else '仅审计'} "
+        f"｜ 默认角色 {data['default_role'] or 'developer,gate-approver'}"
+    )
+    audit = data["audit"]
+    print(f"  审计链：{'完整' if audit['ok'] else '损坏'}，{audit['count']} 条事件")
+    tokens = data["tokens"]
+    print(f"  密钥：{tokens['key_count']} 把（active={tokens['active_kid']}）｜ 撤销 jti：{tokens['revoked_count']}")
+    print(f"  作业：{data['jobs']['total']} 个 {data['jobs']['by_state'] or '{}'}")
+    print(f"  熔断：{data['circuits'] or '无失败记录'} ｜ 幂等缓存 {data['idempotency'].get('entries', 0)} 条")
+    calls = data.get("resilient") or {}
+    if calls:
+        print(f"  平台调用 {calls.get('call_count', 0)} 次 ｜ 重试 {calls.get('retry_count', 0)} 次 ｜ 幂等命中 {calls.get('idempotent_hits', 0)} 次")
+    return 0
+
+
+def cmd_auth_revoke(args: argparse.Namespace, settings: Settings) -> int:
+    from specflow.enterprise.runtime import maybe_runtime
+
+    runtime = maybe_runtime(settings)
+    if runtime is None:
+        raise UsageError("撤销身份令牌需要 SPECFLOW_ENTERPRISE=1（企业级配置档）")
+    identity = runtime.identity_for(settings)
+    runtime.authorize(identity, "identity:revoke", resource=args.jti)
+    record = runtime.registry.revoke(
+        args.jti, by=args.as_user or identity.subject or settings.owner, reason=args.reason
+    )
+    runtime.audit.emit(
+        action="identity.revoke",
+        actor=record["revoked_by"],
+        roles=identity.roles,
+        resource=args.jti,
+        detail={"reason": record["reason"]},
+    )
+    print(f"[specflow] 已撤销 jti={args.jti}（原因：{record['reason'] or '未说明'}）")
+    return 0
+
+
+def cmd_auth_rotate(args: argparse.Namespace, settings: Settings) -> int:
+    from specflow.enterprise.runtime import maybe_runtime
+
+    runtime = maybe_runtime(settings)
+    if runtime is None:
+        raise UsageError("轮换签名密钥需要 SPECFLOW_ENTERPRISE=1（企业级配置档）")
+    identity = runtime.identity_for(settings)
+    runtime.authorize(identity, "identity:rotate", resource="identity.key")
+    kid = runtime.registry.rotate()
+    runtime.audit.emit(
+        action="identity.rotate",
+        actor=args.as_user or identity.subject or settings.owner,
+        roles=identity.roles,
+        resource="identity.key",
+        detail={"new_kid": kid, "key_count": len(runtime.registry.secrets())},
+    )
+    print(f"[specflow] 签名密钥已轮换：active={kid}（旧密钥保留用于验签）")
+    return 0
 
 
 def main(argv: Sequence[str] | None = None, *, settings: Settings | None = None) -> int:
@@ -111,6 +345,9 @@ def main(argv: Sequence[str] | None = None, *, settings: Settings | None = None)
     args = parser.parse_args(argv)
     try:
         active = settings or _settings_for(args)
+        from specflow.enterprise.runtime import bind_request
+
+        bind_request(active, explicit=getattr(args, "as_user", None))
         result = args.func(args, active)
         return int(result or 0)
     except SpecflowError as exc:
@@ -118,6 +355,16 @@ def main(argv: Sequence[str] | None = None, *, settings: Settings | None = None)
         return exc.exit_code
     except BrokenPipeError:  # pragma: no cover - 终端管道
         return 0
+    except Exception as exc:
+        print(
+            f"[specflow] 未预期错误：{type(exc).__name__}: {exc}",
+            file=sys.stderr,
+        )
+        if os.environ.get("SPECFLOW_DEBUG") == "1":
+            traceback.print_exc()
+        else:
+            print("  需要堆栈时设置 SPECFLOW_DEBUG=1 后重跑。", file=sys.stderr)
+        return 1
 
 
 def entrypoint() -> None:  # console_scripts 入口
@@ -146,7 +393,7 @@ def _settings_for(args: argparse.Namespace) -> Settings:
 # ---------------------------------------------------------------------- #
 def cmd_init(args: argparse.Namespace, settings: Settings) -> int:
     from specflow.engine.state import State, StateStore
-    from specflow.util import now_iso, today_stamp
+    from specflow.util import now_iso
 
     settings.ensure_spec_dirs()
     store = StateStore(settings.state_path)
@@ -180,7 +427,7 @@ def cmd_init(args: argparse.Namespace, settings: Settings) -> int:
     print(f"  hooks.json        {(settings.project_dir / 'hooks.json').exists()}")
     if not (settings.project_dir / "hooks.json").exists():
         print("  ! hooks.json 未写入：模板缺失（安装包可能未包含 hooks.json；可用 pip install -e . 从源码安装）")
-    print(f"  AGENTS.md         已就绪（v0.1 初版）")
+    print("  AGENTS.md         已就绪（v0.1 初版）")
     print("下一步：specflow run \"/project-init\"")
     return 0
 
@@ -201,10 +448,10 @@ def _append_gitignore(project_dir: Path) -> None:
 # run
 # ---------------------------------------------------------------------- #
 def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
+    from specflow.artifacts.indexer import Indexer
     from specflow.artifacts.store import ArtifactStore
     from specflow.engine.runner import StageRunner
     from specflow.engine.stages import get_stage, load_stages
-    from specflow.artifacts.indexer import Indexer
     from specflow.llm import get_llm
     from specflow.platforms import get_platform
 
@@ -332,7 +579,13 @@ def cmd_web(args: argparse.Namespace, settings: Settings) -> int:
     target = getattr(args, "project", None)
     if target:
         settings = Settings.load(target)
-    serve(settings, host=args.host, port=args.port, open_browser=args.open)
+    serve(
+        settings,
+        host=args.host,
+        port=args.port,
+        open_browser=args.open,
+        allow_remote=getattr(args, "allow_remote", False),
+    )
     return 0
 
 

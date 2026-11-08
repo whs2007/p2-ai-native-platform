@@ -221,7 +221,7 @@ Hook 必须满足：单次执行 P95 ≤300ms（mock 模式口径）；不联网
 | 可移植 | Windows / macOS / Linux 均可跑（纯 `pathlib`，无 shell 依赖） | `doctor` 三平台清单 |
 | 安全 | 不执行任意网络调用；危险命令按规则表阻断；mock 数据不含真实业务 | 规则用例 + 素材脱敏 |
 
-## 7. 演示脚本（完整版、mock/live 两套时长见 [06](./06-演示脚本.md)）
+## 7. 演示脚本
 
 1. `specflow init` → 展示 `.spec/` 骨架与 `hooks.json`。
 2. `specflow run "/project-init"` → `AGENTS.md` + `templates/` 落盘。

@@ -9,11 +9,13 @@
 """
 from __future__ import annotations
 
+import builtins
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.artifacts import ARTIFACT_STATUSES
 from specflow.artifacts.frontmatter import generate_toc, parse, render
@@ -255,17 +257,30 @@ class ArtifactStore:
         atomic_write_text(self.path_of(name), render(merged, normalized))
         return Artifact(name=name, path=self.path_of(name), meta=merged, body=normalized)
 
-    def set_status(self, name: str, status: str, *, owner: str | None = None) -> Artifact:
-        """只改状态，不改正文、不产生新版本（正文变更必须走 save/revise）。"""
+    def set_status(
+        self,
+        name: str,
+        status: str,
+        *,
+        owner: str | None = None,
+        meta_overrides: Mapping[str, Any] | None = None,
+    ) -> Artifact:
+        """只改状态，不改正文、不产生新版本（正文变更必须走 save/revise）。
+
+        `meta_overrides` 用于审批场景写入 `approved_by` 等溯源字段。
+        """
         if status not in ARTIFACT_STATUSES:
             raise ArtifactError(
                 f"非法的产物状态：{status!r}（可选：{'/'.join(ARTIFACT_STATUSES)}）"
             )
         artifact = self.load(name)
+        meta = dict(artifact.meta)
+        if meta_overrides:
+            meta.update(dict(meta_overrides))
         return self.save(
             name,
             artifact.body,
-            meta=dict(artifact.meta),
+            meta=meta,
             status=status,
             stage=str(artifact.meta.get("stage") or ""),
             owner=owner or str(artifact.meta.get("owner") or ""),
@@ -284,7 +299,7 @@ class ArtifactStore:
     # ------------------------------------------------------------------ #
     # 版本 / 回滚
     # ------------------------------------------------------------------ #
-    def versions(self, name: str) -> list[Path]:
+    def versions(self, name: str) -> builtins.list[Path]:
         """`.spec/backup/<stem>.v<n>.md`，按版本号升序。"""
         stem = Path(name).stem
         pattern = re.compile(rf"^{re.escape(stem)}\.v(\d{{1,4}})\.md$")

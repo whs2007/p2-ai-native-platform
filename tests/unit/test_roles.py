@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from specflow.agents.roles import ROLES, ROLE_KIND, ROLE_TOOLS, allowed_tools, assert_tool
+from specflow.agents.roles import ROLE_KIND, ROLES, allowed_tools, assert_tool
 from specflow.errors import GateBlocked
 
 

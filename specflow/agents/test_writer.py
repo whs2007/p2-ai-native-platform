@@ -1,8 +1,9 @@
 """TestWriter：先写/更新测试文件，绝不写实现（docs/07 §5.8）。"""
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.agents.base import (
     AgentContext,
@@ -15,7 +16,7 @@ from specflow.errors import GateBlocked
 from specflow.output_schemas import OUTPUT_SCHEMAS
 from specflow.util import atomic_write_text
 
-__all__ = ["TestWriter", "TEST_SCHEMA"]
+__all__ = ["TEST_SCHEMA", "TestWriter"]
 
 TEST_SCHEMA: Mapping[str, Any] = OUTPUT_SCHEMAS["tdd-tests"]
 MIN_CASES = 3

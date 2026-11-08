@@ -543,14 +543,14 @@ RESPONSES: dict[str, dict[Any, dict[str, Any]]] = {
 
 __all__ = [
     "RESPONSES",
+    "_IMPL_BUGGY",
+    "_IMPL_FIXED",
+    "_TDD_IMPL_R1",
+    "_TDD_IMPL_R2",
     "_TDD_PLAN_R1",
     "_TDD_PLAN_R2",
     "_TDD_TESTS_R1",
     "_TDD_TESTS_R2",
-    "_TDD_IMPL_R1",
-    "_TDD_IMPL_R2",
     "_TEST_IMPORTER_R1",
     "_TEST_IMPORTER_R2",
-    "_IMPL_BUGGY",
-    "_IMPL_FIXED",
 ]

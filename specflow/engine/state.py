@@ -5,9 +5,10 @@
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.errors import IllegalTransition
 from specflow.util import dump_json, load_json, now_iso
@@ -39,7 +40,7 @@ class GateState:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any] | None) -> "GateState":
+    def from_dict(cls, data: Mapping[str, Any] | None) -> GateState:
         data = dict(data or {})
         try:
             round_no = int(data.get("round") or 0)
@@ -87,14 +88,16 @@ class State:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any] | None) -> "State":
+    def from_dict(cls, data: Mapping[str, Any] | None) -> State:
         data = dict(data or {})
-        gates_raw = data.get("gates") if isinstance(data.get("gates"), Mapping) else {}
+        raw_gates = data.get("gates")
+        gates_raw: Mapping[str, Any] = raw_gates if isinstance(raw_gates, Mapping) else {}
         if gates_raw and all(isinstance(value, GateState) for value in gates_raw.values()):
             gates = {str(name): value for name, value in gates_raw.items()}
         else:
             gates = {str(name): GateState.from_dict(value) for name, value in gates_raw.items()}
-        artifacts_raw = data.get("artifacts") if isinstance(data.get("artifacts"), Mapping) else {}
+        raw_artifacts = data.get("artifacts")
+        artifacts_raw: Mapping[str, Any] = raw_artifacts if isinstance(raw_artifacts, Mapping) else {}
         artifacts = {
             str(name): dict(info or {}) for name, info in artifacts_raw.items() if isinstance(info, Mapping)
         }
@@ -136,7 +139,7 @@ class State:
     # ------------------------------------------------------------------ #
     # 变更（返回 self，便于链式调用；updated_at 自动刷新）
     # ------------------------------------------------------------------ #
-    def advance(self, stage_id: str) -> "State":
+    def advance(self, stage_id: str) -> State:
         """`stage = max(当前, stage_id)`：只进不退。"""
         if stage_id not in _STAGE_INDEX:
             raise IllegalTransition(f"未知阶段：{stage_id!r}（可选：{'/'.join(STAGE_ORDER)}）")
@@ -152,16 +155,29 @@ class State:
         hash: str,
         status: str,
         stage: str | None = None,
-    ) -> "State":
-        self.artifacts[name] = {
+        *,
+        approved_by: str | None = None,
+    ) -> State:
+        """登记产物；`approved_by` 区分人工审批与 `verifier:auto` 机器自批。"""
+        previous = dict((self.artifacts or {}).get(name) or {})
+        info: dict[str, Any] = {
             "version": int(version),
             "hash": str(hash),
             "status": str(status),
             "stage": str(stage or self.stage),
             "updated_at": now_iso(),
         }
+        if approved_by is not None:
+            info["approved_by"] = str(approved_by)
+        elif "approved_by" in previous:
+            info["approved_by"] = previous["approved_by"]
+        self.artifacts[name] = info
         self.updated_at = now_iso()
         return self
+
+    def approval_by(self, name: str) -> str:
+        """返回产物审批主体；空串表示未标注（严格门控视为未人工批准）。"""
+        return str(((self.artifacts or {}).get(name) or {}).get("approved_by") or "")
 
     def record_gate(
         self,
@@ -170,7 +186,7 @@ class State:
         *,
         by: str | None = None,
         note: str | None = None,
-    ) -> "State":
+    ) -> State:
         if status not in GATE_STATUSES:
             raise IllegalTransition(
                 f"非法的人门状态：{status!r}（可选：{'/'.join(GATE_STATUSES)}）"
@@ -209,7 +225,7 @@ class State:
             self.gate_failures.pop(slug, None)
         self.updated_at = now_iso()
 
-    def set_needs_human(self, flag: bool) -> "State":
+    def set_needs_human(self, flag: bool) -> State:
         self.needs_human = bool(flag)
         self.updated_at = now_iso()
         return self

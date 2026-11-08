@@ -15,10 +15,14 @@ from specflow.artifacts.feedback import apply_rules
 from specflow.artifacts.store import ArtifactStore
 from specflow.config import Settings
 from specflow.engine.state import StateStore
+from specflow.enterprise.context import correlation_id
+from specflow.enterprise.runtime import maybe_runtime
 from specflow.errors import ArtifactNotFound, GateBlocked, UsageError
-from specflow.util import atomic_write_text, now_iso, read_text
+from specflow.org_knowledge import OrgStore
+from specflow.util import atomic_write_text, read_text
 
 _BLOCKING_GATES = {"design"}
+_RULE_LINE_RE = re.compile(r"^-\s*(R-\d+)\s+(.*)$", re.MULTILINE)
 _GATE_ARTIFACTS = {
     "design": "design.md",
     "tdd": "tdd-report.md",
@@ -36,6 +40,22 @@ def gate_action(
 ) -> dict[str, Any]:
     if action not in {"approve", "reject", "supersede", "revise"}:
         raise UsageError(f"未知门控动作：{action}")
+
+    # 企业级配置档：审批前强制 RBAC，并把全部人工决策写进防篡改审计链
+    runtime = maybe_runtime(settings)
+    if runtime is not None:
+        runtime.authorize(
+            runtime.identity_for(settings),
+            "gate:approve" if action == "approve" else "gate:review",
+            resource=name,
+        )
+        runtime.audit.emit(
+            action=f"gate.{action}",
+            actor=by,
+            resource=name,
+            detail={"note": str(note or "")[:200]},
+            correlation_id=correlation_id(),
+        )
 
     key = name[:-3] if name.endswith(".md") else name
     if key == "agents-md" or name == "AGENTS.md":
@@ -65,9 +85,14 @@ def gate_action(
                 missing=problems,
                 howto="修正缺失章节/字段后重新生成或 gate revise。",
             )
-        artifact = store.set_status(artifact_name, "approved", owner=by)
+        # 人工审批把审批主体写进产物 front-matter 与 state.json；
+        # 严格门控据此区分「人批」与 runner 的 verifier:auto 机器自批。
+        artifact = store.set_status(
+            artifact_name, "approved", owner=by, meta_overrides={"approved_by": str(by)}
+        )
         state.record_artifact(
-            artifact.name, artifact.version, artifact.hash, artifact.status, artifact.meta.get("stage")
+            artifact.name, artifact.version, artifact.hash, artifact.status,
+            artifact.meta.get("stage"), approved_by=str(by),
         )
         state.record_gate(gate_key, "approved", by=by, note=note)
         state_store.save(state)
@@ -77,9 +102,12 @@ def gate_action(
         }
 
     if action == "reject":
-        artifact = store.set_status(artifact_name, "draft", owner=by)
+        artifact = store.set_status(
+            artifact_name, "draft", owner=by, meta_overrides={"approved_by": ""}
+        )
         state.record_artifact(
-            artifact.name, artifact.version, artifact.hash, artifact.status, artifact.meta.get("stage")
+            artifact.name, artifact.version, artifact.hash, artifact.status,
+            artifact.meta.get("stage"), approved_by="",
         )
         state.record_gate(gate_key, "rejected", by=by, note=note)
         state_store.save(state)
@@ -92,13 +120,14 @@ def gate_action(
         revised = store.save(
             artifact_name,
             artifact.body,
-            meta=dict(artifact.meta),
+            meta={**artifact.meta, "approved_by": ""},
             status="draft",
             stage=artifact.meta.get("stage"),
             owner=by,
         )
         state.record_artifact(
-            revised.name, revised.version, revised.hash, revised.status, revised.meta.get("stage")
+            revised.name, revised.version, revised.hash, revised.status,
+            revised.meta.get("stage"), approved_by="",
         )
         state.record_gate(gate_key, "pending", by=by, note=note)
         state_store.save(state)
@@ -107,9 +136,12 @@ def gate_action(
             f"需要重新 gate approve {gate_key}"
         }
 
-    artifact = store.set_status(artifact_name, "superseded", owner=by)
+    artifact = store.set_status(
+        artifact_name, "superseded", owner=by, meta_overrides={"approved_by": ""}
+    )
     state.record_artifact(
-        artifact.name, artifact.version, artifact.hash, artifact.status, artifact.meta.get("stage")
+        artifact.name, artifact.version, artifact.hash, artifact.status,
+        artifact.meta.get("stage"), approved_by="",
     )
     state.record_gate(gate_key, "superseded", by=by, note=note)
     state_store.save(state)
@@ -135,7 +167,7 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
     if action == "reject":
         state.record_gate("agents-md", "rejected", by=by, note=note)
         state_store.save(state)
-        return {"summary": f"[specflow] agents-md 回灌已拒绝（候选规则保留在 archive-record.md）"}
+        return {"summary": "[specflow] agents-md 回灌已拒绝（候选规则保留在 archive-record.md）"}
 
     if action != "approve":
         raise UsageError("agents-md 只支持 approve / reject")
@@ -172,15 +204,49 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
         )
         added = "、".join(result.get("added") or []) or "（无新增）"
         skipped = len(result.get("skipped_duplicate") or [])
+        # 人工批准的规则同步发布到组织知识库，供其他仓库 /project-init 复用（G10）
+        approved_rules = _added_rule_texts(read_text(agents_path), result.get("added") or [])
+        conflicts = list(result.get("conflicts") or [])
+        org = OrgStore.from_settings(settings)
+        runtime = maybe_runtime(settings)
+        if runtime is not None:
+            runtime.authorize(runtime.identity_for(settings), "org:publish", resource="AGENTS.md")
+            runtime.audit.emit(
+                action="org.publish",
+                actor=by,
+                resource="AGENTS.md",
+                detail={"rules": len(approved_rules), "conflicts": len(conflicts)},
+                correlation_id=correlation_id(),
+            )
+        org_result = org.publish(
+            project=settings.project_dir.name,
+            requirement=settings.project_dir.name,
+            rules=approved_rules,
+            conflicts=conflicts,
+            version=str(result.get("version") or ""),
+            by=by,
+        )
         summary = (
             f"[specflow] 回灌完成：AGENTS.md → {result.get('version')}，新增 {added}"
             + (f"，跳过重复 {skipped} 条" if skipped else "")
+            + (f"；组织库 +{len(org_result['published'])} 条（累计 {org_result['total_rules']}）"
+               if org_result.get("enabled", True) else "；组织库未启用（SPECFLOW_ORG_ENABLED=1 开启）")
         )
     else:
         summary = "[specflow] 没有候选规则，AGENTS.md 未变更"
     state.record_gate("agents-md", "approved", by=by, note=note)
     state_store.save(state)
     return {"summary": summary}
+
+
+def _added_rule_texts(agents_text: str, ids: list[str]) -> list[dict[str, str]]:
+    """从更新后的 AGENTS.md 提取本次真正写入的规则，避免把未批准的候选发布出去。"""
+    wanted = {str(item) for item in ids}
+    return [
+        {"id": match.group(1), "text": match.group(2).strip()}
+        for match in _RULE_LINE_RE.finditer(agents_text or "")
+        if match.group(1) in wanted
+    ]
 
 
 def _parse_version(text: str) -> str:

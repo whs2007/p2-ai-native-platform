@@ -53,7 +53,7 @@ class FileLock:
                 existing = self._read()
                 remaining = self._remaining_seconds(existing)
                 if remaining > 0:
-                    raise LockBusy(self._busy_message(existing, remaining))
+                    raise LockBusy(self._busy_message(existing, remaining)) from None
                 self._steal()
                 continue
             try:
@@ -92,11 +92,11 @@ class FileLock:
     def acquired(self) -> bool:
         return self._acquired
 
-    def __enter__(self) -> "FileLock":
+    def __enter__(self) -> FileLock:
         self.acquire()
         return self
 
-    def __exit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001 - 上下文协议
+    def __exit__(self, exc_type, exc, tb) -> None:
         self.release()
 
     # ------------------------------------------------------------------ #

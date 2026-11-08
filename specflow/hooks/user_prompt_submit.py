@@ -7,6 +7,10 @@
   - 未通过 → block：stdout `continue=false`+`reason`、stderr 单行、exit 2；
   - 同一命令连续失败 ≥ `settings.gate_repeat_limit` → exit 3（NeedsHuman，停止自动重试）；
   - 通过 → 注入上游摘要（`gate.summarize_upstream`，预算 `settings.prompt_budget`）。
+
+**降级铁律**：阶段契约（`SKILL.md`）加载失败时 `gate=skip` 并给出原因，内置降级表
+只用于展示，**绝不参与门控判定**——否则旧规则会静默放宽 `:approved` 约束。
+真正的硬门控请走 `specflow run <命令>`（CLI 始终以 SKILL.md 为准）。
 """
 from __future__ import annotations
 
@@ -134,11 +138,11 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
     if command is None:
         context, info = _stage_summary(state, settings)
         context, _ = truncate_by_tokens(context, max(1, int(settings.prompt_budget or 300)))
-        meta = {
+        summary_meta = {
             "stage": info.get("stage"),
             "context_tokens": estimate_tokens(context),
         }
-        return inject("UserPromptSubmit", context, meta=meta)
+        return inject("UserPromptSubmit", context, meta=summary_meta)
 
     # 2) 解析阶段；未知命令放行 + 告警
     stage_obj, defn, degraded = _support.resolve_stage(settings, command)
@@ -155,14 +159,23 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
 
     stage_id = str(defn.get("id") or state.get("stage") or "")
     slug = str(defn.get("slug") or command.lstrip("/"))
-    if stage_obj is None:  # engine.stages 与内置表都不可用：降级放行
+    if degraded or stage_obj is None:
+        # 阶段契约不可用：内置表只用于展示，不参与门控判定（避免旧规则悄悄放宽准入）。
+        reason = _support.last_stage_defs_error() or "阶段定义未按 SKILL.md 加载"
         context = (
-            f"阶段表不可用（engine.stages/skills 未就绪），已跳过 {command} 的门控检查，"
-            "本次按普通对话放行；请先执行 /project-init 或检查 skills/。"
+            f"阶段契约不可用（{reason}），已跳过 {command} 的 hooks 门控预检。\n"
+            "内置降级表不参与门控判定，本次按普通对话放行；请修复 SKILL.md 后重试，"
+            "或改用 `specflow run <命令>` 走 CLI 硬门控（始终以 SKILL.md 为准）。"
         )
         return inject(
             "UserPromptSubmit", context,
-            meta={"command": command, "stage": stage_id, "gate": "skip", "degraded": True},
+            meta={
+                "command": command,
+                "stage": stage_id,
+                "gate": "skip",
+                "degraded": True,
+                "degraded_reason": reason,
+            },
         )
 
     ArtifactStore, gate_check, summarize_upstream, StateStore = _gate_modules()
@@ -180,7 +193,7 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
         limit = max(1, int(getattr(settings, "gate_repeat_limit", 3) or 3))
         detail = _missing_text(result)
         howto = getattr(result, "howto", None)
-        meta: dict[str, Any] = {
+        gate_meta: dict[str, Any] = {
             "stage": stage_id,
             "gate": "fail",
             "command": command,
@@ -188,17 +201,17 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
             "missing": list(getattr(result, "missing", []) or []),
         }
         if failures >= limit:
-            meta["needs_human"] = True
+            gate_meta["needs_human"] = True
             return needs_human(
                 f"门控连续 {failures} 次未通过（{command}），已停止自动重试，请人工介入停止调用模型。\n"
                 f"{detail}",
                 howto=howto,
-                meta=meta,
+                meta=gate_meta,
             )
         return block(
             f"门控未通过：{command}\n{detail}\n未调用模型。",
             howto=howto,
-            meta=meta,
+            meta=gate_meta,
         )
 
     # 4) 通过：清计数、注入上游摘要
@@ -215,7 +228,7 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
     context = f"{status_line}\n{upstream}".strip()
     context, truncated = truncate_by_tokens(context, budget)
     tokens = estimate_tokens(context)
-    meta = {
+    pass_meta = {
         "stage": stage_id,
         "gate": "pass",
         "command": command,
@@ -224,4 +237,4 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
         "degraded": degraded,
         "truncated": truncated,
     }
-    return inject("UserPromptSubmit", context, meta=meta)
+    return inject("UserPromptSubmit", context, meta=pass_meta)

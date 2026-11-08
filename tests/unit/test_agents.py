@@ -11,9 +11,9 @@ import pytest
 
 from specflow.agents import (
     AgentContext,
+    Executor,
     Planner,
     TestWriter,
-    Executor,
     Verifier,
 )
 from specflow.agents.base import (
@@ -24,7 +24,6 @@ from specflow.agents.base import (
 from specflow.errors import GateBlocked, SpecflowError, UsageError
 from specflow.llm import MockLLM
 from specflow.llm.base import LLMResult
-from specflow.output_schemas import OUTPUT_SCHEMAS
 
 MODELS_SRC = '''from __future__ import annotations
 
@@ -86,7 +85,7 @@ class StubLLM:
         self.data = data
         self.calls: list[dict[str, Any]] = []
 
-    def complete(self, messages, *, schema=None, scenario=None, round=None, temperature=None):  # noqa: ANN001
+    def complete(self, messages, *, schema=None, scenario=None, round=None, temperature=None):
         self.calls.append({"scenario": scenario, "round": round, "schema": schema})
         return LLMResult(
             text=json.dumps(self.data, ensure_ascii=False),
@@ -309,7 +308,7 @@ def test_agent_context_failure_items_are_independent():
 
 def test_base_agent_requires_scenario(tmp_path):
     class _Silent(BaseAgent):
-        def build_messages(self, ctx):  # noqa: ANN001
+        def build_messages(self, ctx):
             return [{"role": "user", "content": "x"}]
 
     with pytest.raises(UsageError, match="scenario"):

@@ -14,8 +14,8 @@ __all__ = [
     "MockLLM",
     "OpenAICompatClient",
     "get_llm",
-    "set_llm_for_tests",
     "reset_llm",
+    "set_llm_for_tests",
 ]
 
 _OVERRIDE: Any | None = None

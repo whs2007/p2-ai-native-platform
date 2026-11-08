@@ -26,6 +26,9 @@ ROOT_DOCS: frozenset[str] = frozenset({"AGENTS.md", "domain.md", "index.md", "RE
 _BLOCKING_GATE = "design"
 _NON_BLOCKING_GATES = frozenset({"agents-md"})
 _GATE_KEYS = {"design.md": "design", "tdd-report.md": "tdd", "qa-report.md": "qa"}
+#: 机器跑完会自动 approved 的产物；严格门控下必须重新由人批准（审计 P0-6）。
+_MACHINE_APPROVED_ARTIFACTS = frozenset({"tdd-report.md", "qa-report.md"})
+_AUTO_APPROVER = "verifier:auto"
 
 
 @dataclass
@@ -79,12 +82,23 @@ def _producer_hint(artifact_name: str) -> str:
 # ---------------------------------------------------------------------- #
 # 主入口
 # ---------------------------------------------------------------------- #
-def check(stage: Stage, store: ArtifactStore, state: State) -> GateResult:
-    """按 `stage.requires` + 人门检查是否放行；返回人类可读原因与补齐命令。"""
+def check(
+    stage: Stage,
+    store: ArtifactStore,
+    state: State,
+    *,
+    strict: bool | None = None,
+) -> GateResult:
+    """按 `stage.requires` + 人门检查是否放行；返回人类可读原因与补齐命令。
+
+    门控保持纯函数：`strict` 显式传入；未传时回退到 store.settings（兼容 hooks 旧调用）。
+    """
     missing: list[str] = []
     reasons: list[str] = []
     details: dict[str, Any] = {}
     howtos: list[str] = []
+    if strict is None:
+        strict = bool(getattr(getattr(store, "settings", None), "strict_gates", False))
 
     for requirement in stage.requires:
         name = requirement.artifact
@@ -135,12 +149,26 @@ def check(stage: Stage, store: ArtifactStore, state: State) -> GateResult:
                 )
                 reasons.append(f"{name}:state-status={recorded_status}(文件 {artifact.status})")
 
-        # 3) 结构契约（章节 / 附录 / 结构断言）
-        for issue in artifact_schema.validate(artifact):
+        # 3) 结构契约（章节 / 附录 / 结构断言）——只校验一次
+        schema_issues = artifact_schema.validate(artifact)
+        for issue in schema_issues:
             missing.append(f"{name} 未通过产物校验：{issue}")
             reasons.append(f"{name}:schema")
-        if artifact_schema.validate(artifact):
+        if schema_issues:
             howtos.append(f"修正 {name} 的缺失章节/字段后重新运行 {_producer_hint(name)}")
+
+        # 4) 严格模式：机器自批准不算人批（审计 P0-6）
+        if strict and requirement.status == "approved" and name in _MACHINE_APPROVED_ARTIFACTS:
+            recorded_now = (state.artifacts or {}).get(name) or {}
+            approver = str(recorded_now.get("approved_by") or artifact.meta.get("approved_by") or "")
+            if approver in ("", _AUTO_APPROVER):
+                missing.append(
+                    f"严格门控：{name} 当前为机器自批准（{approver or '无审批主体'}），"
+                    f"{stage.command} 需要人工审批后放行"
+                )
+                reasons.append(f"{name}:auto-approved")
+                details[name]["approved_by"] = approver
+                howtos.append(_approve_hint(_gate_key(name)))
 
     # 人门
     if stage.human_gate == _BLOCKING_GATE:
@@ -173,6 +201,23 @@ def check(stage: Stage, store: ArtifactStore, state: State) -> GateResult:
             "required": "approved",
             "blocking": False,
         }
+
+    # 严格人门（可选，docs/09 G5）：把 S5/S6 的「建议性抽检点」升级为阻断门禁。
+    # 默认关闭，避免单人演示被过多审批打断；开启后需先 gate approve tdd / qa。
+    if strict and stage.id in {"S5", "S6", "S7"}:
+        for gate_name in ("tdd", "qa"):
+            gate = state.gates.get(gate_name)
+            status = gate.status if isinstance(gate, GateState) else "pending"
+            if status == "approved":
+                continue
+            missing.append(f"严格门控：{gate_name} 尚未 approve（当前 {status}）")
+            reasons.append(f"gate:{gate_name}={status}(需 approved)")
+            details.setdefault("gates", {})[gate_name] = {
+                "status": status,
+                "required": "approved",
+                "strict": True,
+            }
+            howtos.append(_approve_hint(gate_name))
 
     return GateResult(
         passed=not missing,

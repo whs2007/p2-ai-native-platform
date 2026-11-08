@@ -5,6 +5,8 @@
     python scripts/demo.py --mode mock     # 离线、确定、≤90s
     python scripts/demo.py --mode live     # 真实模型（.env 需配置 Key）
     python scripts/demo.py --reset         # 从 fixtures/demo-repo 重新建演示仓库
+    python scripts/demo.py --mode mock --platform local --enterprise --reset
+        # 企业级配置档：RBAC / 防篡改审计 / 弹性平台 / CI 作业状态机
 
 演示仓库默认在 <项目根>/.demo/visit-import（不污染 fixtures/demo-repo）。
 """
@@ -18,7 +20,6 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "fixtures" / "demo-repo"
@@ -29,13 +30,18 @@ class StepFailed(RuntimeError):
     pass
 
 
-def build_env(mode: str, owner: str) -> dict[str, str]:
+def build_env(mode: str, owner: str, platform: str = "mock", enterprise: bool = False) -> dict[str, str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     env["LLM_MODE"] = mode
-    env["PLATFORM_MODE"] = "mock"
+    env["PLATFORM_MODE"] = platform
     env["SPECFLOW_OWNER"] = owner
     env["PYTHONIOENCODING"] = "utf-8"
+    env.pop("SPECFLOW_ENTERPRISE", None)
+    if enterprise:
+        env["SPECFLOW_ENTERPRISE"] = "1"
+        env["SPECFLOW_JOB_TIMEOUT_S"] = "60"
+        env["SPECFLOW_ORG_ENABLED"] = "1"
     return env
 
 
@@ -131,6 +137,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workdir", default=str(DEFAULT_WORKDIR))
     parser.add_argument("--reset", action="store_true", help="重建演示仓库")
     parser.add_argument("--owner", default="lin.xu")
+    parser.add_argument("--platform", choices=("mock", "live", "local"), default="mock",
+                        help="平台后端：mock=查表 / live=HTTP 网关 / local=本地真实执行（真跑 CI + 真发 staging RPC）")
+    parser.add_argument("--enterprise", action="store_true",
+                        help="开启企业级配置档：RBAC / 防篡改审计 / 重试熔断幂等 / CI 作业状态机")
     parser.add_argument("--skip-tdd", action="store_true", help="跳过 /add 与后续 QA（只演示到任务拆解）")
     parser.add_argument("--fixture", default=None, help="pipeline-fail / rpc-error，用于 QA 失败分支")
     args = parser.parse_args(argv)
@@ -138,7 +148,9 @@ def main(argv: list[str] | None = None) -> int:
     workdir = Path(args.workdir).resolve()
     prepare_workdir(workdir, args.reset)
     mode = args.mode
-    env = build_env(mode, args.owner)
+    env = build_env(mode, args.owner, args.platform, args.enterprise)
+    if args.enterprise:
+        env["SPECFLOW_ORG_DIR"] = str(workdir / ".spec" / "org")
     if mode == "auto":
         has_key = has_live_key()
         mode = "live" if has_key else "mock"
@@ -148,7 +160,7 @@ def main(argv: list[str] | None = None) -> int:
         print("或改用离线演示：python scripts/demo.py --mode mock --reset")
         return 2
     print(f"演示仓库：{workdir}")
-    print(f"LLM 模式：{mode} ｜ 平台：mock ｜ 操作人：{args.owner}")
+    print(f"LLM 模式：{mode} ｜ 平台：{args.platform} ｜ 操作人：{args.owner} ｜ 企业级：{'开' if args.enterprise else '关'}")
     print("=" * 72)
 
     steps: list[tuple[str, list[str], bool, int | None]] = [
@@ -186,6 +198,13 @@ def main(argv: list[str] | None = None) -> int:
             ("环境自检", ["doctor"], False, 0),
         ]
     )
+    if args.enterprise:
+        steps.extend(
+            [
+                ("审计链完整性校验", ["audit", "--verify", "--json"], False, 0),
+                ("企业级配置档快照", ["enterprise", "--json"], False, 0),
+            ]
+        )
 
     timings: list[tuple[str, float]] = []
     started = time.perf_counter()
@@ -215,6 +234,40 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {elapsed:7.2f}s  {title}")
     total = time.perf_counter() - started
     print(f"  合计 {total:.2f}s（模式 {mode}）")
+    if args.platform == "local":
+        print("\n" + "=" * 72)
+        print("本地真实执行证据（非 mock 数据）")
+        root = workdir / ".spec" / "platform"
+        jobs = sorted((root / "pipeline-runs").glob("*/job.json"))
+        for path in jobs[-3:]:
+            job = json.loads(path.read_text(encoding="utf-8"))
+            steps = "、".join(f"{step['name']}={step['status']}" for step in job.get("steps", []))
+            print(f"  CI {job['run_id']}：{job['status']}，{job['duration_s']}s，{steps}")
+        print(f"  CI 作业日志：{len(jobs)} 份 @ {root / 'pipeline-runs'}")
+        print(f"  Feature 契约：{len(list((root / 'features').glob('FEAT-*.json')))} 份")
+        print(f"  身份令牌：{root / 'identity.json'}")
+    if args.enterprise:
+        print("\n" + "=" * 72)
+        print("企业级工程证据（生产级属性，非企业内网接入）")
+        ent = workdir / ".spec" / "enterprise"
+        chain = workdir / ".spec" / "audit" / "chain.jsonl"
+        events = [json.loads(line) for line in chain.read_text(encoding="utf-8").splitlines() if line.strip()] if chain.is_file() else []
+        print(f"  审计链：{len(events)} 条事件 @ {chain}")
+        actions: dict[str, int] = {}
+        for event in events:
+            actions[event.get("action", "?")] = actions.get(event.get("action", "?"), 0) + 1
+        print("  事件分布：" + "、".join(f"{key}={value}" for key, value in sorted(actions.items())))
+        jobs_state = sorted((ent / "jobs").glob("JOB-*.json"))
+        for path in jobs_state[-3:]:
+            job = json.loads(path.read_text(encoding="utf-8"))
+            flow = "→".join(item["to"] for item in job.get("history", []))
+            print(f"  作业 {job['job_id']}：{flow}（attempt {job['attempt']}）")
+        registry = ent / "tokens.json"
+        if registry.is_file():
+            data = json.loads(registry.read_text(encoding="utf-8"))
+            print(f"  身份域：{len(data.get('keys', {}))} 把密钥，active={data.get('active_kid')}，撤销 {len(data.get('revoked', {}))} 个 jti")
+        print(f"  幂等记录：{ent / 'idempotency.json'}")
+        print(f"  组织库：{workdir / '.spec' / 'org'}")
     if not ok:
         print("x PreToolUse 未按预期 deny")
         return 1

@@ -1,0 +1,98 @@
+"""组织级知识库：跨项目发布、去重、冲突落盘、AGENTS.md 幂等注入。"""
+from __future__ import annotations
+
+from specflow.org_knowledge import OrgStore, normalize_rule
+
+AGENTS = """# AGENTS.md — demo 基线规则
+
+> 版本：v0.1 ｜ 更新：2026-11-07
+
+## 2. 工程规则（每条都必须可判定）
+- R-01 文件读写使用 pathlib
+
+## 5. 变更记录
+- v0.1 ← 初始化
+"""
+
+
+def test_normalize_rule_ignores_punctuation_and_spacing() -> None:
+    assert normalize_rule("使用 pathlib 读写文件") == normalize_rule("使用pathlib读写文件，")
+
+
+def test_publish_deduplicates_and_records_conflicts(tmp_path) -> None:
+    store = OrgStore(tmp_path / "org", enabled=True)
+    first = store.publish(
+        project="repo-a",
+        requirement="REQ-1",
+        rules=[
+            {"id": "R-01", "text": "使用 pathlib 读写文件"},
+            {"id": "R-02", "text": "不得引入新依赖"},
+        ],
+        conflicts=["新规则与 R-01 疑似语义冲突"],
+        version="v0.2",
+        by="lin.xu",
+    )
+    assert first["published"] == ["R-01", "R-02"]
+    assert first["total_rules"] == 2
+    assert first["conflicts_logged"] == 1
+    assert len(store.conflicts()) == 1
+    assert store.conflicts()[0]["status"] == "pending"
+
+    second = store.publish(
+        project="repo-b",
+        requirement="REQ-2",
+        rules=[{"id": "R-03", "text": "使用pathlib读写文件"}],
+        version="v0.3",
+        by="wang.lei",
+    )
+    assert second["published"] == []
+    assert second["skipped_duplicate"] == ["R-03"]
+    assert second["total_rules"] == 2
+    assert store.summary()["projects"] == ["repo-a"]
+
+
+def test_rules_are_reusable_from_another_project(tmp_path) -> None:
+    store = OrgStore(tmp_path / "org", enabled=True)
+    store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "必须写回归测试"}])
+    another = OrgStore(tmp_path / "org", enabled=True)
+    assert len(another.rules()) == 1
+    assert "必须写回归测试" in another.render_context()
+    assert "repo-a" in another.render_context()
+
+
+def test_inject_agents_md_is_idempotent(tmp_path) -> None:
+    store = OrgStore(tmp_path / "org", enabled=True)
+    store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "必须写回归测试"}])
+    path = tmp_path / "AGENTS.md"
+    path.write_text(AGENTS, encoding="utf-8")
+    first = store.inject_agents_md(path)
+    text = path.read_text(encoding="utf-8")
+    assert first["injected"] == 1 and first["changed"] is True
+    assert text.count("## 6. 组织级复用规则（跨项目）") == 1
+    assert "必须写回归测试" in text
+    assert "## 2. 工程规则" in text and "## 5. 变更记录" in text
+    second = store.inject_agents_md(path)
+    assert second["changed"] is False
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_empty_store_removes_org_section(tmp_path) -> None:
+    path = tmp_path / "AGENTS.md"
+    store = OrgStore(tmp_path / "org", enabled=True)
+    store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "必须写回归测试"}])
+    path.write_text(AGENTS, encoding="utf-8")
+    store.inject_agents_md(path)
+    empty = OrgStore(tmp_path / "org2", enabled=True)
+    empty.inject_agents_md(path)
+    assert "## 6." not in path.read_text(encoding="utf-8")
+
+
+def test_disabled_store_never_writes(tmp_path) -> None:
+    store = OrgStore(tmp_path / "org", enabled=False)
+    result = store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "x"}])
+    assert result["enabled"] is False
+    assert not (tmp_path / "org").exists()
+    path = tmp_path / "AGENTS.md"
+    path.write_text(AGENTS, encoding="utf-8")
+    assert store.inject_agents_md(path)["changed"] is False
+    assert path.read_text(encoding="utf-8") == AGENTS

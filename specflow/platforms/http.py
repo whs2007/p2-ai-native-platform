@@ -23,11 +23,13 @@ import json
 import re
 import urllib.error
 import urllib.request
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import quote
 
 from specflow.config import Settings
 from specflow.errors import PlatformError
+from specflow.util import ensure_http_url
 
 
 class HttpPlatform:
@@ -47,7 +49,7 @@ class HttpPlatform:
             raise PlatformError("PLATFORM_MODE=live 但未配置 PLATFORM_BASE_URL")
         if not self.token:
             raise PlatformError("PLATFORM_MODE=live 但未配置 PLATFORM_TOKEN")
-        url = f"{self.base_url}{path}"
+        url = ensure_http_url(f"{self.base_url}{path}", source="PLATFORM_BASE_URL")
         data = json.dumps(dict(payload or {}), ensure_ascii=False).encode("utf-8") if payload is not None else None
         headers = {
             "Authorization": f"Bearer {self.token}",
@@ -60,7 +62,8 @@ class HttpPlatform:
         for attempt in range(2):
             request = urllib.request.Request(url, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                # url 已由 ensure_http_url 校验协议；bandit 无法静态推断，故标 nosec
+                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # nosec B310
                     body = response.read().decode("utf-8", "replace")
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", "replace")[:300]
@@ -89,7 +92,7 @@ class HttpPlatform:
             raise PlatformError("PLATFORM_MODE=live 但未配置 PLATFORM_BASE_URL")
         if not self.token:
             raise PlatformError("PLATFORM_MODE=live 但未配置 PLATFORM_TOKEN")
-        url = f"{self.base_url}{path}"
+        url = ensure_http_url(f"{self.base_url}{path}", source="PLATFORM_BASE_URL")
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "*/*",
@@ -99,7 +102,8 @@ class HttpPlatform:
         for attempt in range(2):
             request = urllib.request.Request(url, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:
+                # url 已由 ensure_http_url 校验协议；bandit 无法静态推断，故标 nosec
+                with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # nosec B310
                     content = response.read()
                     content_type = (response.headers.get("Content-Type") or "application/octet-stream").split(";", 1)[0].strip()
                     disposition = response.headers.get("Content-Disposition") or ""
