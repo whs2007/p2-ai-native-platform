@@ -123,6 +123,16 @@ class Settings:
     enterprise_timeout_s: float = 30.0
     job_timeout_s: float = 0.0
     metrics_enabled: bool = True
+    platform_preflight: bool = False
+    oss_github_api: str = "https://api.github.com"
+    oss_github_token: str = ""
+    oss_github_repo: str = ""
+    oss_github_workflow: str = ""
+    oss_staging_url: str = ""
+    oss_staging_token: str = ""
+    oss_staging_secret: str = ""
+    oss_poll_attempts: int = 3
+    oss_poll_interval_s: float = 1.0
 
     # ------------------------------------------------------------------ #
     # 派生路径
@@ -225,8 +235,8 @@ class Settings:
         if llm_mode not in {"auto", "live", "mock"}:
             raise UsageError(f"LLM_MODE 非法：{llm_mode}（可选 auto/live/mock）")
         platform_mode = str(pick("PLATFORM_MODE", "mock")).strip().lower()
-        if platform_mode not in {"mock", "live", "local"}:
-            raise UsageError(f"PLATFORM_MODE 非法：{platform_mode}（可选 mock/live/local）")
+        if platform_mode not in {"mock", "live", "local", "oss"}:
+            raise UsageError(f"PLATFORM_MODE 非法：{platform_mode}（可选 mock/live/local/oss）")
         platform_base_url = str(pick("PLATFORM_BASE_URL", "") or "").strip()
         platform_token = str(pick("PLATFORM_TOKEN", "") or "").strip()
         platform_timeout_s = _as_float(pick("PLATFORM_TIMEOUT_S", 10.0), 10.0)
@@ -241,6 +251,18 @@ class Settings:
             ]
             if missing:
                 raise UsageError(f"PLATFORM_MODE=live 需要配置 {' 和 '.join(missing)}")
+        if platform_mode == "oss":
+            oss_required = {
+                "SPECFLOW_OSS_GITHUB_TOKEN": str(pick("SPECFLOW_OSS_GITHUB_TOKEN", "") or "").strip(),
+                "SPECFLOW_OSS_GITHUB_REPO": str(pick("SPECFLOW_OSS_GITHUB_REPO", "") or "").strip(),
+                "SPECFLOW_OSS_GITHUB_WORKFLOW": str(pick("SPECFLOW_OSS_GITHUB_WORKFLOW", "") or "").strip(),
+            }
+            oss_missing = [name for name, value in oss_required.items() if not value]
+            if oss_missing:
+                raise UsageError(
+                    f"PLATFORM_MODE=oss 需要配置 {'、'.join(oss_missing)}；"
+                    "SPECFLOW_OSS_STAGING_URL 可选（缺失时 rpc_call 明确报 unsupported）；见 docs/18 §4"
+                )
 
         fixture = str(pick("SPECFLOW_PLATFORM_FIXTURE", "") or "").strip() or None
         staging_url = str(pick("SPECFLOW_STAGING_URL", "") or "").strip()
@@ -286,6 +308,16 @@ class Settings:
             enterprise_timeout_s=_as_float(pick("SPECFLOW_ENTERPRISE_TIMEOUT_S", 30.0), 30.0),
             job_timeout_s=_as_float(pick("SPECFLOW_JOB_TIMEOUT_S", 0.0), 0.0),
             metrics_enabled=_bool_env(pick, "SPECFLOW_METRICS", True),
+            platform_preflight=_bool_env(pick, "SPECFLOW_PLATFORM_PREFLIGHT", False),
+            oss_github_api=str(pick("SPECFLOW_OSS_GITHUB_API", "https://api.github.com")).strip(),
+            oss_github_token=str(pick("SPECFLOW_OSS_GITHUB_TOKEN", "") or "").strip(),
+            oss_github_repo=str(pick("SPECFLOW_OSS_GITHUB_REPO", "") or "").strip(),
+            oss_github_workflow=str(pick("SPECFLOW_OSS_GITHUB_WORKFLOW", "") or "").strip(),
+            oss_staging_url=str(pick("SPECFLOW_OSS_STAGING_URL", "") or "").strip(),
+            oss_staging_token=str(pick("SPECFLOW_OSS_STAGING_TOKEN", "") or "").strip(),
+            oss_staging_secret=str(pick("SPECFLOW_OSS_STAGING_SECRET", "") or "").strip(),
+            oss_poll_attempts=_as_int(pick("SPECFLOW_OSS_POLL_ATTEMPTS", 3), 3),
+            oss_poll_interval_s=_as_float(pick("SPECFLOW_OSS_POLL_INTERVAL_S", 1.0), 1.0),
         )
 
     def with_overrides(self, **kw: Any) -> Settings:

@@ -13,11 +13,12 @@ AI 写代码不缺能力，缺的是**过程约束**：上下文每次会话重�
 
 - **运行时零第三方依赖**：Python 3.11+ / stdlib only，交互为 CLI 与本地 Web 控制台（图形 + 终端双模式）。
 - **离线可跑**：默认 mock LLM + mock 平台，不需要网络与 API Key，`demo.py` 一键走完全流程。
-- **可替换的三后端**：`MockPlatform`（查表）/ `HttpPlatform`（REST + Bearer）/ `LocalPlatform`（本机真实跑 CI、真发 staging RPC）。
+- **四种平台档位**：`mock`（查表）/ `live`（12 端点 REST 契约）/ `local`（本机真跑 CI、真发 staging RPC）/ `oss`（真实 GitHub Actions · Issues · OAuth）；调用方 S1/S4/S6 不感知切换。
+- **可插拔性可验证**：12 端点规范是单一事实源，`platform_conformance.py` 对任意网关做黑盒检查（16 项，不支持的能力记 SKIP 而非 PASS），见 [18 平台契约与接入指南](./docs/18-平台契约与接入指南.md)。
 - **可选生产级属性**：`SPECFLOW_ENTERPRISE=1` 叠加 RBAC、防篡改审计链、弹性平台调用、CI 作业状态机。
 - **可嵌入**：`specflow` 作为 CLI 装进任意目标仓库，Hooks 由宿主（如 Claude Code）注册。
 - **可度量、可演练**：零依赖指标内核（Prometheus 文本出口）+ SLO/错误预算 + 性能基线退化门禁 + 灾备演练脚本，见 [17 可观测性](./docs/17-可观测性与SLO.md)、[16 灾备演练](./docs/16-灾备与恢复演练.md)。
-- **决策可追溯**：[20 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」。
+- **决策可追溯**：[21 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」，另有手动触发的可选真实联调档。
 
 > 本项目为个人原理复现与演示实现，不含任何公司内部资产；平台后端均为本地等价实现，未接入真实企业内网。代码与文档仅用于学习、演示与技术交流。
 
@@ -123,7 +124,31 @@ python -m specflow doctor
 python scripts/demo.py --mode mock --reset          # 全链路走 HTTP 平台，LLM 仍 mock
 ```
 
-端点与字段见 `specflow/platforms/http.py` 头部注释；4xx 立即失败，5xx/连接错误重试 1 次，错误统一 `PlatformError`（exit 1）。契约测试 `tests/contract/test_platform_http.py` 只访问本地 `127.0.0.1`。stub 用于契约与替换性验证，接真实网关需配置地址/Token 或新增同接口实现。
+12 个端点的**唯一事实源**是 `specflow/platforms/contract.py::ENDPOINTS`，完整表与接入指南见 [docs/18](./docs/18-平台契约与接入指南.md)。4xx 立即失败，5xx/连接错误重试 1 次，错误统一 `PlatformError`（exit 1）。
+
+```bash
+python scripts/platform_conformance.py --self-test          # 起临时 stub，16 项黑盒检查
+python scripts/platform_conformance.py --base-url http://127.0.0.1:8765 --token dev-token
+```
+
+`SPECFLOW_PLATFORM_PREFLIGHT=1` 可在构造平台时做只读预检，对端不合契约直接 fail-fast；`doctor` 本身永远不发网络请求。
+
+### 3.6 真实开源组件（`PLATFORM_MODE=oss`）
+
+```bash
+# 凭证只从环境变量注入，详见 .env.example 与 docs/18 §5
+export PLATFORM_MODE=oss
+export SPECFLOW_OSS_GITHUB_TOKEN=<fine-grained PAT>
+export SPECFLOW_OSS_GITHUB_REPO=owner/repo
+export SPECFLOW_OSS_GITHUB_WORKFLOW=oss-smoke.yml
+python -m specflow doctor
+python scripts/oss_live_check.py --branch main --json
+```
+
+身份来自真实 GitHub OAuth token（`GET /user`），CI 由 `workflow_dispatch` 真触发并轮询真实 run，
+文档 / feature 落在 GitHub Issues；OCR 在该档位**明确不支持**（适配器符合性报告如实记 `11 PASS / 1 SKIP`）。
+本机测试一律指向 `127.0.0.1` 假服务，公网请求只发生在显式提供凭证的手动联调中。
+**这不是接入真实企业内网**，边界见 [docs/18 §6](./docs/18-平台契约与接入指南.md)。
 
 ## 4. 主链路与机制
 
@@ -219,15 +244,16 @@ p2-ai-native-platform/
 | 11 | [嵌入其他项目与 Claude Code 示例](./docs/11-嵌入其他项目与ClaudeCode示例.md) | 作为 CLI 嵌入目标仓库、Claude Code hooks 配置、全流程示例、边界 |
 | 16 | [灾备与恢复演练](./docs/16-灾备与恢复演练.md) | 三类故障注入、RTO/RPO 口径、恢复手册、演练脚本用法与边界 |
 | 17 | [可观测性与 SLO](./docs/17-可观测性与SLO.md) | 指标清单、trace/结构化日志、SLO 与错误预算、与 doctor 的分工 |
-| ADR | [架构决策记录](./docs/adr/README.md) | 20 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、strict 门控语义…… |
+| 18 | [平台契约与接入指南](./docs/18-平台契约与接入指南.md) | 12 端点表、黑盒符合性验证、真实开源组件接入、不宣称项 |
+| ADR | [架构决策记录](./docs/adr/README.md) | 21 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、平台集成为什么不伪装企业接入…… |
 
 ## 8. 已知限制
 
 - **live 只实测过 `qwen-plus`**：换 DeepSeek / 其它 Qwen 型号需按 [docs/08](./docs/08-工程规范与开发环境.md) 重跑一次；不同模型对 JSON 输出稳定性有差异。
-- **平台未接真实企业内网**：`MockPlatform`（查表）、`HttpPlatform`（REST + Bearer，配 `scripts/platform_stub.py` 验证契约）、`LocalPlatform`（本机真实执行）都不是真实 docs-shuttle / 企业 CI/CD / SSO 网关。`local` 的 CI 与 RPC 是本机真实动作，不等于接入企业系统。
+- **平台未接真实企业内网**：`mock`（查表）、`live`（REST + Bearer 契约）、`local`（本机真实执行）、`oss`（真实 GitHub Actions / Issues / OAuth）都不等于真实 docs-shuttle / 企业 CI/CD / SSO 网关。`oss` 的身份是 GitHub OAuth token，不是企业 IdP；真实联调需显式 PAT，本机测试全程 127.0.0.1。见 [docs/18 §6](./docs/18-平台契约与接入指南.md)。
 - **宿主 Hooks 是可选增强**：没有宿主时用 `specflow run` 走同一套引擎（门控/产物/状态一致），只是少了自动注入与自动阻断；协议由 `scripts/hooks_integration_smoke.py` 自动化冒烟，未在真实宿主会话里做长稳回归。
 - **降级态不判门控**：`SKILL.md` 解析失败时 hooks 只做展示并 `gate=skip`（原因写入 meta），硬门控走 `specflow run`；内置降级表与契约的一致性由 `doctor → stage_defs_consistency` 锁定，但双事实源未彻底消除。
-- **OCR 与静态检查边界**：`docs_ocr` 读取图片同名 `.ocr.txt` sidecar，不自带 OCR 引擎；`agents/static_check.py` 只做 AST 语法与高风险调用检测，不等价完整 ruff/mypy。
+- **OCR 与静态检查边界**：`local` 的 `docs_ocr` 读取图片同名 `.ocr.txt` sidecar，不自带 OCR 引擎；`oss` 档位没有等价能力，直接报 `unsupported`；`agents/static_check.py` 只做 AST 语法与高风险调用检测，不等价完整 ruff/mypy。
 - **组织知识库默认关闭**：避免未经显式同意写用户主目录；`SPECFLOW_ORG_ENABLED=1` / `SPECFLOW_ORG_DIR` / `PLATFORM_MODE=local` 任一可开启。
 - **并发**：产物写有 `O_CREAT|O_EXCL` 单文件锁，组织库发布有跨进程 O_EXCL 锁 + CAS 版本校验；仍不做多人权限体系与分支冲突自动合并。
 - **企业级配置档边界**：RBAC 是本地策略、幂等是调用级、软超时不强杀子进程、审计链能检测篡改但不能阻止有写权限的人整体重建。

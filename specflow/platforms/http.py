@@ -1,18 +1,8 @@
-"""平台适配层：HTTP REST + Bearer 的 live 实现（docs/07 §5.9）。
+"""平台适配层：HTTP REST + Bearer 的 live 实现（docs/07 §5.9、docs/18）。
 
-约定（可被真实企业网关替换，只需保持路径/字段）：
-
-- `GET    {base}/api/v1/sso/whoami`
-- `GET    {base}/api/v1/docs`
-- `GET    {base}/api/v1/docs/{doc_id}`
-- `POST   {base}/api/v1/docs/{doc_id}/claim`      body: {"owner": "..."}
-- `POST   {base}/api/v1/docs/{doc_id}/ocr`        body: {}
-- `POST   {base}/api/v1/features`                 body: {"name": "...", "owner": "..."}
-- `POST   {base}/api/v1/features/{id}/bind`       body: {"task_id": "...", "branch": "..."}
-- `GET    {base}/api/v1/features/{id}/contract`
-- `POST   {base}/api/v1/pipelines`                body: {"branch": "..."}
-- `GET    {base}/api/v1/pipelines/{run_id}`
-- `POST   {base}/api/v1/rpc/{method}`             body: 业务 payload
+12 个端点的**唯一事实源**是 `specflow/platforms/contract.py::ENDPOINTS`；本模块
+不再自带路径清单，避免「改了实现、注释与文档没跟上」。接入自有服务时照
+`docs/18` 实现同一套端点即可，调用方（S1/S4/S6）无需改动。
 
 鉴权：`Authorization: Bearer <PLATFORM_TOKEN>`。
 网络：仅标准库 `urllib`，超时 `PLATFORM_TIMEOUT_S`；5xx/连接错误重试 1 次，4xx 立即失败。
@@ -26,10 +16,10 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from typing import Any
-from urllib.parse import quote
 
 from specflow.config import Settings
 from specflow.errors import PlatformError
+from specflow.platforms.contract import api_path
 from specflow.util import ensure_http_url
 
 
@@ -143,66 +133,66 @@ class HttpPlatform:
     # sso
     # ------------------------------------------------------------------ #
     def whoami(self) -> dict[str, Any]:
-        return self._request("GET", "/api/v1/sso/whoami")
+        return self._request("GET", api_path("whoami"))
 
     # ------------------------------------------------------------------ #
     # docs-shuttle
     # ------------------------------------------------------------------ #
     def docs_list(self) -> dict[str, Any]:
-        return self._request("GET", "/api/v1/docs")
+        return self._request("GET", api_path("docs_list"))
 
     def docs_get(self, doc_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/api/v1/docs/{quote(str(doc_id), safe='')}")
+        return self._request("GET", api_path("docs_get", doc_id=doc_id))
 
     def docs_claim(self, doc_id: str, owner: str) -> dict[str, Any]:
         return self._request(
             "POST",
-            f"/api/v1/docs/{quote(str(doc_id), safe='')}/claim",
+            api_path("docs_claim", doc_id=doc_id),
             {"owner": owner},
         )
 
     def docs_ocr(self, doc_id: str) -> dict[str, Any]:
         return self._request(
             "POST",
-            f"/api/v1/docs/{quote(str(doc_id), safe='')}/ocr",
+            api_path("docs_ocr", doc_id=doc_id),
             {},
         )
 
     def docs_download(self, doc_id: str) -> dict[str, Any]:
         return self._request_bytes(
             "GET",
-            f"/api/v1/docs/{quote(str(doc_id), safe='')}/download",
+            api_path("docs_download", doc_id=doc_id),
         )
 
     # ------------------------------------------------------------------ #
     # feature / branch
     # ------------------------------------------------------------------ #
     def feature_create(self, name: str, owner: str) -> dict[str, Any]:
-        return self._request("POST", "/api/v1/features", {"name": name, "owner": owner})
+        return self._request("POST", api_path("feature_create"), {"name": name, "owner": owner})
 
     def feature_bind(self, feature_id: str, task_id: str, branch: str) -> dict[str, Any]:
         return self._request(
             "POST",
-            f"/api/v1/features/{quote(str(feature_id), safe='')}/bind",
+            api_path("feature_bind", feature_id=feature_id),
             {"task_id": task_id, "branch": branch},
         )
 
     def feature_contract(self, feature_id: str) -> dict[str, Any]:
         return self._request(
             "GET",
-            f"/api/v1/features/{quote(str(feature_id), safe='')}/contract",
+            api_path("feature_contract", feature_id=feature_id),
         )
 
     # ------------------------------------------------------------------ #
     # pipeline / rpc
     # ------------------------------------------------------------------ #
     def pipeline_trigger(self, branch: str) -> dict[str, Any]:
-        return self._request("POST", "/api/v1/pipelines", {"branch": branch})
+        return self._request("POST", api_path("pipeline_trigger"), {"branch": branch})
 
     def pipeline_status(self, run_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/api/v1/pipelines/{quote(str(run_id), safe='')}")
+        return self._request("GET", api_path("pipeline_status", run_id=run_id))
 
     def rpc_call(self, method: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, Mapping):
             raise PlatformError("rpc payload 必须是 Mapping")
-        return self._request("POST", f"/api/v1/rpc/{quote(str(method), safe='')}", payload)
+        return self._request("POST", api_path("rpc_call", method=method), payload)

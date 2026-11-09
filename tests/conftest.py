@@ -6,14 +6,20 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -216,3 +222,195 @@ def hook_json(hook_runner) -> Callable[..., tuple[dict[str, Any], int]]:
         return data, proc.returncode
 
     return _call
+
+
+# ---------------------------------------------------------------------- #
+# oss 档位：本地假 GitHub / staging 服务（只监听 127.0.0.1 随机端口）
+# 真实公网联调是 CI 里的手动可选 job；所有自动化测试绝不发起外部请求。
+# ---------------------------------------------------------------------- #
+class _FakeGitHubState:
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.docs: list[dict[str, Any]] = [
+            {
+                "number": 2041,
+                "title": "拜访导入 PRD",
+                "state": "open",
+                "html_url": "https://example.invalid/issues/2041",
+                "body": "# 拜访导入 PRD\n\n需求条目 REQ-01。",
+                "assignees": [],
+            }
+        ]
+        self.features: list[dict[str, Any]] = []
+        self.next_number = 5001
+        self.staging_secret = ""
+        self.created_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+class _FakeGitHubServer(ThreadingHTTPServer):
+    def __init__(self, address, handler, state: _FakeGitHubState) -> None:
+        self.state = state
+        super().__init__(address, handler)
+
+
+class _FakeGitHubHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args: Any) -> None:
+        return
+
+    @property
+    def state(self) -> _FakeGitHubState:
+        return self.server.state  # type: ignore[attr-defined]
+
+    def _json(self, code: int, payload: Any, *, signature: str = "") -> None:
+        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        if signature:
+            self.send_header("X-Specflow-Signature", signature)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def _empty(self, code: int) -> None:
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(length) if length else b"{}"
+        parsed = json.loads(raw.decode("utf-8", "replace"))
+        return parsed if isinstance(parsed, dict) else {}
+
+    def do_GET(self) -> None:
+        self._dispatch("GET")
+
+    def do_POST(self) -> None:
+        self._dispatch("POST")
+
+    def do_PATCH(self) -> None:
+        self._dispatch("PATCH")
+
+    def _dispatch(self, method: str) -> None:
+        parsed = urlparse(self.path)
+        path, query = parsed.path, parse_qs(parsed.query)
+        body = self._body() if method in {"POST", "PATCH"} else {}
+        self.state.requests.append({"method": method, "path": path, "query": query, "body": body})
+        if self.headers.get("Authorization") != "Bearer test-token":
+            self._json(401, {"message": "Bad credentials"})
+            return
+        state = self.state
+        if path == "/user" and method == "GET":
+            self._json(
+                200, {"id": 42, "login": "octocat", "name": "The Octocat", "email": "octo@example.invalid"}
+            )
+            return
+        if path == "/repos/owner/repo/issues" and method == "GET":
+            label = (query.get("labels") or [""])[0]
+            rows = state.docs if label == "spec-doc" else state.features if label == "spec-feature" else []
+            self._json(200, rows)
+            return
+        if path == "/repos/owner/repo/issues" and method == "POST":
+            number = state.next_number
+            state.next_number += 1
+            issue = {
+                "number": number,
+                "title": body.get("title", ""),
+                "state": "open",
+                "html_url": f"https://example.invalid/issues/{number}",
+                "body": body.get("body", ""),
+                "assignees": [],
+            }
+            state.features.append(issue)
+            self._json(201, issue)
+            return
+        if path.startswith("/repos/owner/repo/issues/") and path.endswith("/comments") and method == "POST":
+            self._json(201, {"id": 777, "body": body.get("body", "")})
+            return
+        if path.startswith("/repos/owner/repo/issues/") and method in {"GET", "PATCH"}:
+            number = int(path.rsplit("/", 1)[1])
+            issue = next((row for row in state.docs + state.features if row["number"] == number), None)
+            if issue is None:
+                self._json(404, {"message": "Not Found"})
+                return
+            if method == "PATCH":
+                logins = [str(item) for item in body.get("assignees", [])]
+                issue["assignees"] = [{"login": login} for login in logins]
+            self._json(200, issue)
+            return
+        if path.endswith("/actions/workflows/ci.yml/dispatches") and method == "POST":
+            self._empty(204)
+            return
+        if path.endswith("/actions/workflows/ci.yml/runs") and method == "GET":
+            self._json(
+                200,
+                {
+                    "workflow_runs": [
+                        {
+                            "id": 9001,
+                            "created_at": state.created_at,
+                            "head_branch": "feature/conformance",
+                            "html_url": "https://example.invalid/actions/runs/9001",
+                        }
+                    ]
+                },
+            )
+            return
+        if path == "/repos/owner/repo/actions/runs/9001" and method == "GET":
+            self._json(
+                200,
+                {
+                    "id": 9001,
+                    "conclusion": "success",
+                    "run_duration_ms": 4200,
+                    "html_url": "https://example.invalid/actions/runs/9001",
+                },
+            )
+            return
+        if path.startswith("/api/v1/rpc/") and method == "POST":
+            payload = {"ok": True, "result": {"valid": True, "echo": body}}
+            signature = ""
+            if state.staging_secret:
+                canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
+                signature = hmac.new(
+                    state.staging_secret.encode("utf-8"), canonical, hashlib.sha256
+                ).hexdigest()
+            self._json(200, payload, signature=signature)
+            return
+        self._json(404, {"message": path})
+
+
+@pytest.fixture()
+def oss_fake():
+    """返回 (state, base_url)；base_url 同时作为 GitHub API 与 staging 根地址。"""
+    state = _FakeGitHubState()
+    server = _FakeGitHubServer(("127.0.0.1", 0), _FakeGitHubHandler, state)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield state, f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@pytest.fixture()
+def oss_settings_factory():
+    """返回构造 `PLATFORM_MODE=oss` 配置的工厂，全部指向本地假服务。"""
+
+    def _make(repo: Path, base_url: str, **extra: Any):
+        overrides: dict[str, Any] = {
+            "PLATFORM_MODE": "oss",
+            "SPECFLOW_OSS_GITHUB_API": base_url,
+            "SPECFLOW_OSS_GITHUB_TOKEN": "test-token",
+            "SPECFLOW_OSS_GITHUB_REPO": "owner/repo",
+            "SPECFLOW_OSS_GITHUB_WORKFLOW": "ci.yml",
+            "SPECFLOW_OSS_STAGING_URL": f"{base_url}/api/v1/rpc",
+            "SPECFLOW_OSS_POLL_INTERVAL_S": "0",
+            "SPECFLOW_OSS_POLL_ATTEMPTS": "1",
+        }
+        overrides.update(extra)
+        return make_settings(repo, **overrides)
+
+    return _make

@@ -86,14 +86,47 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
                 f"身份令牌 {root / 'identity.json'}",
             )
         )
+    elif platform_mode == "oss":
+        checks.append(
+            CheckItem(
+                "platform_mode",
+                "PASS",
+                f"oss（GitHub {settings.oss_github_repo or '未配置'} / workflow "
+                f"{settings.oss_github_workflow or '未配置'} / staging "
+                f"{settings.oss_staging_url or '未配置（rpc_call 将报 unsupported）'}）；"
+                f"token={'set' if settings.oss_github_token else 'missing'}（真实企业网关仍未接）",
+            )
+        )
+        checks.append(
+            CheckItem(
+                "oss_readonly_preflight",
+                "PASS" if settings.platform_preflight else "WARN",
+                "已启用启动前只读预检"
+                if settings.platform_preflight
+                else "未启用：SPECFLOW_PLATFORM_PREFLIGHT=1 可先验真 GitHub 身份",
+            )
+        )
     else:
         checks.append(
             CheckItem(
                 "platform_mode",
                 "PASS" if platform_mode == "mock" else "FAIL",
-                f"{platform_mode}（mock=本地 JSON，live=HTTP 适配层，local=本地真实执行）",
+                f"{platform_mode}（mock=本地 JSON，live=HTTP 适配层，local=本地真实执行，oss=真实开源组件）",
             )
         )
+
+    from specflow.platforms.contract import CONTRACT_VERSION, ENDPOINTS
+    from specflow.platforms.http import HttpPlatform
+
+    contract_missing = [name for name in ENDPOINTS if not callable(getattr(HttpPlatform, name, None))]
+    checks.append(
+        CheckItem(
+            "platform_contract",
+            "PASS" if len(ENDPOINTS) == 12 and not contract_missing else "FAIL",
+            f"规范 v{CONTRACT_VERSION} / {len(ENDPOINTS)} 端点；HttpPlatform 未实现："
+            f"{'、'.join(contract_missing) if contract_missing else '无'}（单一事实源 contract.py）",
+        )
+    )
 
     project = settings.project_dir
     checks.append(CheckItem("project_dir", "PASS" if project.is_dir() else "FAIL", str(project)))
@@ -140,6 +173,10 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
             f"{len(skills)} 份 SKILL.md（要求 9）@ {settings.skills_dir}",
         )
     )
+
+    # 以上平台检查均为静态/配置检查，doctor 默认绝不发起网络请求。
+    # 想对 live/oss 做真实预检：SPECFLOW_PLATFORM_PREFLIGHT=1 +
+    # python scripts/platform_conformance.py --base-url ...
 
     # 内置降级表与 SKILL.md 必须逐字段一致，否则降级态会用旧规则放宽门控
     from specflow.hooks._support import verify_stage_defs

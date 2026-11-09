@@ -3,6 +3,59 @@
 本文件记录 specflow 的可发布变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。**验证数据与过程汇报不放这里，也不放 README**。
 
+## [3.3.0] - 2026-11-09
+
+把「企业研发工具链集成」从一句免责声明变成**两条可验证路径**；真实企业网关仍不接，
+也不伪装成接了。相关取舍见 [ADR-021](./docs/adr/021-平台集成采用契约适配与开源组件双路径.md)，
+接入手册见 [docs/18](./docs/18-平台契约与接入指南.md)。
+
+### 新增
+
+- **12 端点契约单一事实源**：`specflow/platforms/contract.py::ENDPOINTS`。`HttpPlatform` 改用
+  `api_path()` 拼路径，不再自带注释版清单；`doctor` 新增 `platform_contract` 检查项，
+  规范与实现不一致直接判 FAIL。
+- **黑盒符合性运行器**：`specflow/platforms/conformance.py` + `scripts/platform_conformance.py`
+  对任意 `--base-url` 跑 16 项（鉴权 / 404 / 12 端点必填键 / 路径穿越 / pipeline 触发→轮询），
+  输出 JSON 报告；不支持的能力记 `SKIP` 而非 `PASS`，严格模式下 SKIP 仍算不通过。
+  `--self-test` 起临时 stub，实测 **16 PASS / 0 FAIL / 0 SKIP**。
+- **只读启动预检**：`SPECFLOW_PLATFORM_PREFLIGHT=1` 时 `get_platform()` 对 `live` 跑 4 项契约检查、
+  对 `oss` 真调 `GET /user` 验身份，不合契约 fail-fast；`doctor` 本身永不发网络请求。
+- **`PLATFORM_MODE=oss`（真实开源组件）**：GitHub Actions `workflow_dispatch` 真触发 + 真轮询 run、
+  GitHub Issues 承担 docs / feature（真读、真认领、真建、真写绑定评论）、
+  GitHub OAuth token 身份（不再自签 HMAC）、可选公网 staging RPC 与 HMAC 响应验签。
+  凭证只从环境变量读，缺配置 fail-fast，默认 mock 路径完全不变。
+- **适配器符合性检查**：`run_adapter_conformance()` 验证 12 个方法的返回键；
+  `docs_ocr` 在 oss 档明确抛 `unsupported`，报告如实输出 **11 PASS / 1 SKIP**，不硬凑 12/12。
+- **真实联调隔离**：CI 新增手动触发的 `oss-integration` job 与独立 `oss-smoke.yml`
+  （避免 PAT 递归触发），缺凭证明确 `[SKIP]` 并声明不计入联调证据；
+  `scripts/oss_live_check.py` 输出真实 run_id / html_url / 结论。
+  本机测试全部指向 `127.0.0.1` 假 GitHub 服务，**全程不联网**。
+- **文档**：`docs/18-平台契约与接入指南.md`、`docs/adr/021-…`（ADR 索引 20 → 21 篇）；
+  README 补四档位说明、契约验证命令与不宣称项。
+
+### 修复
+
+- **中文 feature 名坍缩**：`_slugify()` 会把中文字符全部删掉，导致所有中文需求共用
+  `feature/feature` 分支；改为名称 sha256 前缀兜底，保证稳定且互不冲突，新增回归用例。
+- **数字口径校正**：v3.2 收尾补了 3 例 ADR-020 回归但文档未同步（写 596、实测 599）；
+  本轮统一按 `pytest --collect-only -q` 实测口径：**626 例**（unit 37 文件 / 570、
+  contract 4 / 46、e2e 6 / 10），源码 18,901 行、测试 8,834 行。
+  `docs/05`、`docs/09` 顶部基线同步，历史 378 / 412 / 452 / 494 / 596 仍作为证据链保留。
+
+### 工程门禁
+
+- 新增 `tests/unit/test_platform_contract.py`、`tests/unit/test_oss_platform.py`、
+  `tests/contract/test_platform_conformance.py`、`tests/contract/test_oss_adapter_conformance.py`、
+  `tests/conftest.py` 的本地假 GitHub 服务夹具；净增 27 例。
+- `ruff check` / `ruff format --check` / `mypy`（70 文件零 ignore）/ `bandit` /
+  `check_docs.py --release` / 4 份 workflow YAML 均通过。
+
+### 已知限制（不宣称项）
+
+- 真实企业内网 / docs-shuttle / 企业 CI/CD / SSO-IdP 仍未接入，`oss` 接的是 GitHub 开源组件；
+- `docs_ocr` 在 oss 档不支持；规则引擎仍是文本级；审计链是本地文件；
+- 本项目始终是个人同构最小实现 / 原理复现，不含任何公司内部资产。
+
 ## [3.2.0] - 2026-11-09
 
 把「宣称的工程属性」变成「可验证的工程证据」。全部能力零运行时依赖，均带可复现命令。
