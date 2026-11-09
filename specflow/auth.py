@@ -5,6 +5,7 @@ RPC 调用方身份都从**带签名、带过期时间**的令牌里解析，令
 这是「SSO 统一认证复用全流程身份」的本地等价实现；接真实企业 SSO 时只需替换
 `LocalPlatform.whoami()` 的取令牌方式，验证与下游消费逻辑不变。
 """
+
 from __future__ import annotations
 
 import base64
@@ -188,7 +189,9 @@ def ensure_identity(settings: Any, ttl_s: int = 86400) -> dict[str, Any]:
     token = issue_token(claims, secret, ttl_s=ttl_s)
     store.parent.mkdir(parents=True, exist_ok=True)
     store.write_text(
-        json.dumps({"token": token, "issued_by": "specflow auth issue", **claims}, ensure_ascii=False, indent=2),
+        json.dumps(
+            {"token": token, "issued_by": "specflow auth issue", **claims}, ensure_ascii=False, indent=2
+        ),
         encoding="utf-8",
     )
     try:

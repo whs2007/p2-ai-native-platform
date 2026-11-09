@@ -7,6 +7,7 @@
 - `design`：阻断式——`state.gates.design.status == "approved"` 且 `design.md` 存在/approved/hash 一致/schema 通过；
 - `agents-md`：不阻断命令（回灌由 `specflow gate approve agents-md` 触发）。
 """
+
 from __future__ import annotations
 
 import re
@@ -111,9 +112,7 @@ def check(
 
         artifact = store.load_or_none(name)
         if artifact is None:
-            missing.append(
-                f"缺少上游产物 {name}：{stage.command} 需要它，先运行 {_producer_hint(name)}"
-            )
+            missing.append(f"缺少上游产物 {name}：{stage.command} 需要它，先运行 {_producer_hint(name)}")
             reasons.append(f"{name}:missing")
             details[name] = {"status": None, "required": requirement.status or "exists"}
             howtos.append(f"specflow run \"{_producer_hint(name)}\"")

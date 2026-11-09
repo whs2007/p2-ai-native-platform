@@ -4,6 +4,7 @@
 TTL 120s；过期允许抢占，旧锁改名为 `<artifact>.lock.stale.<ts>` 留证。
 只写者（CLI / runner）加锁，Hooks 只读不加锁。
 """
+
 from __future__ import annotations
 
 import json

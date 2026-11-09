@@ -1,4 +1,5 @@
 """门控纯函数：缺产物 / 未批准 / tampered / 人门 / 摘要（docs/07 §5.4、AC-05~10）。"""
+
 from __future__ import annotations
 
 import json
@@ -53,7 +54,14 @@ def _body(sections: list[str], appendix: dict) -> str:
     lines: list[str] = ["# 产物", ""]
     for index, title in enumerate(sections, 1):
         lines += [f"## {index} {title}", "", f"{title} 内容。", ""]
-    lines += ["## 附录：结构化数据", "", "```json", json.dumps(appendix, ensure_ascii=False, indent=2), "```", ""]
+    lines += [
+        "## 附录：结构化数据",
+        "",
+        "```json",
+        json.dumps(appendix, ensure_ascii=False, indent=2),
+        "```",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -345,3 +353,150 @@ def test_summarize_upstream_without_artifacts(tmp_path: Path) -> None:
     store = make_store(tmp_path)
     stage = make_stage(requires=(Requirement("design.md"),), human_gate=None)
     assert summarize_upstream(stage, store, 100) == "（无上游产物摘要）"
+
+
+# ---------------------------------------------------------------------- #
+# 严格门控（审计 P0-6）：机器自批不等于人批
+# ---------------------------------------------------------------------- #
+TDD_APPENDIX = {
+    "rounds": 1,
+    "verdict": "pass",
+    "needs_human": False,
+    "tasks": [{"task_id": "T1", "rounds": 1, "verdict": "pass", "passed": 3, "total": 3, "failures": []}],
+}
+
+S5_STAGE = make_stage(
+    requires=(Requirement("tdd-report.md", "approved"),),
+    human_gate=None,
+    stage_id="S5",
+    command="/qa-validate",
+    slug="qa-validate",
+)
+
+
+def save_tdd_report(store: ArtifactStore, *, approved_by: str | None):
+    artifact = store.save(
+        "tdd-report.md",
+        _body(["执行摘要", "失败项", "最终测试结果"], TDD_APPENDIX),
+        meta={
+            "task_id": "T1",
+            "rounds": 1,
+            "verdict": "pass",
+            "needs_human": False,
+            "summary": "T1 三轮内转绿",
+        },
+        status="approved",
+        stage="S5",
+        owner="verifier",
+    )
+    if approved_by is not None:
+        artifact = store.set_status("tdd-report.md", "approved", meta_overrides={"approved_by": approved_by})
+    return artifact
+
+
+def record_tdd(state: State, artifact, approved_by: str | None) -> None:
+    state.record_artifact(
+        "tdd-report.md",
+        artifact.version,
+        artifact.hash,
+        artifact.status,
+        "S5",
+        approved_by=approved_by,
+    )
+
+
+def make_strict_store(tmp_path: Path) -> ArtifactStore:
+    settings = Settings.load(
+        project_dir=tmp_path,
+        overrides={
+            "LLM_MODE": "mock",
+            "PLATFORM_MODE": "mock",
+            "SPECFLOW_OWNER": "tester",
+            "SPECFLOW_STRICT_GATES": "1",
+        },
+    )
+    return ArtifactStore(settings)
+
+
+def test_strict_gate_rejects_machine_approval(tmp_path: Path) -> None:
+    """runner 写 verifier:auto 后不能自己给自己放行。"""
+    store = make_store(tmp_path)
+    artifact = save_tdd_report(store, approved_by="verifier:auto")
+    state = State()
+    record_tdd(state, artifact, "verifier:auto")
+
+    result = check(S5_STAGE, store, state, strict=True)
+
+    assert result.passed is False
+    assert "tdd-report.md:auto-approved" in result.reasons
+    assert result.details["tdd-report.md"]["approved_by"] == "verifier:auto"
+    assert "specflow gate approve tdd" in result.howto
+
+
+def test_strict_gate_rejects_missing_approver(tmp_path: Path) -> None:
+    """历史产物没有 approved_by，严格模式下同样视为未人批。"""
+    store = make_store(tmp_path)
+    artifact = save_tdd_report(store, approved_by=None)
+    state = State()
+    record_tdd(state, artifact, None)
+
+    result = check(S5_STAGE, store, state, strict=True)
+
+    assert result.passed is False
+    assert "tdd-report.md:auto-approved" in result.reasons
+    assert "无审批主体" in result.missing[0]
+
+
+def test_strict_gate_allows_human_approval(tmp_path: Path) -> None:
+    store = make_store(tmp_path)
+    artifact = save_tdd_report(store, approved_by="reviewer")
+    state = State()
+    record_tdd(state, artifact, "reviewer")
+    state.record_gate("tdd", "approved", by="reviewer", note="报告可接受")
+    state.record_gate("qa", "approved", by="reviewer", note="抽检通过")
+
+    result = check(S5_STAGE, store, state, strict=True)
+
+    assert result.passed is True, result.missing
+    assert "tdd-report.md:auto-approved" not in result.reasons
+
+
+def test_strict_gate_requires_tdd_and_qa_human_gates(tmp_path: Path) -> None:
+    """strict 下 S5/S6/S7 的建议性抽检点升级为阻断门。"""
+    store = make_store(tmp_path)
+    artifact = save_tdd_report(store, approved_by="reviewer")
+    state = State()
+    record_tdd(state, artifact, "reviewer")
+
+    result = check(S5_STAGE, store, state, strict=True)
+
+    assert result.passed is False
+    assert "gate:tdd=pending(需 approved)" in result.reasons
+    assert "gate:qa=pending(需 approved)" in result.reasons
+    assert result.details["gates"]["tdd"]["strict"] is True
+
+
+def test_permissive_gate_keeps_machine_approval_compatible(tmp_path: Path) -> None:
+    """默认（非 strict）保持旧行为，避免单人演示被审批链打断。"""
+    store = make_store(tmp_path)
+    artifact = save_tdd_report(store, approved_by="verifier:auto")
+    state = State()
+    record_tdd(state, artifact, "verifier:auto")
+
+    assert check(S5_STAGE, store, state, strict=False).passed is True
+    assert check(S5_STAGE, store, state).passed is True
+
+
+def test_strict_defaults_from_settings_and_can_be_overridden(tmp_path: Path) -> None:
+    """未显式传 strict 时读配置；显式传值优先于配置。"""
+    store = make_strict_store(tmp_path)
+    artifact = save_tdd_report(store, approved_by="verifier:auto")
+    state = State()
+    record_tdd(state, artifact, "verifier:auto")
+
+    from_settings = check(S5_STAGE, store, state)
+    assert from_settings.passed is False
+    assert "tdd-report.md:auto-approved" in from_settings.reasons
+
+    # 显式 strict=False 覆盖配置，用于一次性放行
+    assert check(S5_STAGE, store, state, strict=False).passed is True

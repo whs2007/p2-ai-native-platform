@@ -1,4 +1,5 @@
 """多角色 TDD：Planner / TestWriter / Executor / Verifier + TDDRunner（docs/07 §5.8）。"""
+
 from __future__ import annotations
 
 from specflow.agents.base import (

@@ -9,6 +9,7 @@
 
 边界：这些是**生产级工程属性**，不等于接入真实企业内网 / IdP / CI 服务。
 """
+
 from __future__ import annotations
 
 from specflow.enterprise.audit import AuditContention, AuditLog

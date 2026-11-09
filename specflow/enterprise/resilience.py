@@ -5,6 +5,7 @@
 零依赖：线程池做软超时（Windows 无 SIGALRM），超时后台调用仍会跑完，
 因此超时只用于「不再等待」，不宣称强杀子进程。
 """
+
 from __future__ import annotations
 
 import functools
@@ -38,12 +39,14 @@ _MISSING = object()
 #: 只有「写动作」才允许调用级幂等缓存。
 #: pipeline_trigger / pipeline_status / docs_get / feature_contract 等只读或
 #: 触发类方法必须每次真实调用 —— 否则 QA 会拿到上一轮的 run 结果（审计 P0-5）。
-IDEMPOTENT_METHODS: frozenset[str] = frozenset({
-    "feature_create",
-    "feature_bind",
-    "docs_claim",
-    "rpc_call",
-})
+IDEMPOTENT_METHODS: frozenset[str] = frozenset(
+    {
+        "feature_create",
+        "feature_bind",
+        "docs_claim",
+        "rpc_call",
+    }
+)
 
 
 class PlatformTimeout(PlatformError):
@@ -207,9 +210,9 @@ class IdempotencyStore:
             now = time.time()
             data = self._prune(self._load(), now)
             if len(data) >= self.max_entries:
-                oldest = sorted(
-                    data.items(), key=lambda item: str(item[1].get("ts") or "")
-                )[: len(data) - self.max_entries + 1]
+                oldest = sorted(data.items(), key=lambda item: str(item[1].get("ts") or ""))[
+                    : len(data) - self.max_entries + 1
+                ]
                 for old_key, _ in oldest:
                     data.pop(old_key, None)
             data[key] = {"ts": now_iso(), "ts_epoch": now, "value": value}

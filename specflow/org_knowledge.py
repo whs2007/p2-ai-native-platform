@@ -8,6 +8,7 @@
 默认根目录 `~/.specflow/org`（可用 `SPECFLOW_ORG_DIR` 覆盖到任意共享路径）。
 纯标准库、纯文件，无服务、无数据库、无外部依赖。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -32,6 +33,7 @@ __all__ = ["ConcurrentPublish", "OrgStore", "default_root", "normalize_rule"]
 
 class ConcurrentPublish(SpecflowError):
     """发布期间检测到组织库被其它写入者改动，拒绝覆盖（fail-closed）。"""
+
 
 _ORG_SECTION_RE = re.compile(r"^##\s*6[.、\s]")
 _ANY_SECTION_RE = re.compile(r"^##\s")
@@ -227,14 +229,17 @@ class OrgStore:
 
         conflict_items = [str(item).strip() for item in conflicts if str(item).strip()]
         for text in conflict_items:
-            self._append(self.conflicts_path, {
-                "conflict_id": "CF-" + uuid.uuid4().hex[:10].upper(),
-                "text": text,
-                "source_project": project,
-                "source_requirement": requirement,
-                "recorded_at": stamp,
-                "status": "pending",
-            })
+            self._append(
+                self.conflicts_path,
+                {
+                    "conflict_id": "CF-" + uuid.uuid4().hex[:10].upper(),
+                    "text": text,
+                    "source_project": project,
+                    "source_requirement": requirement,
+                    "recorded_at": stamp,
+                    "status": "pending",
+                },
+            )
 
         all_rules = self._read_lines(self.rules_path)
         if len(all_rules) != before_count + len(published):
@@ -242,7 +247,9 @@ class OrgStore:
             raise ConcurrentPublish(
                 f"CAS 失败：发布期间规则数异常变化（期望 {before_count + len(published)}，实际 {len(all_rules)}）"
             )
-        projects = sorted({str(item.get("source_project") or "") for item in all_rules if item.get("source_project")})
+        projects = sorted(
+            {str(item.get("source_project") or "") for item in all_rules if item.get("source_project")}
+        )
         index = {
             "version": len(all_rules),
             "updated_at": stamp,
@@ -256,15 +263,19 @@ class OrgStore:
         atomic_write_text(self.index_path, json.dumps(index, ensure_ascii=False, indent=2))
         atomic_write_text(
             self.projects_dir / f"{_safe_slug(project)}.json",
-            json.dumps({
-                "project": project,
-                "last_requirement": requirement,
-                "last_version": version,
-                "published": published,
-                "skipped_duplicate": skipped,
-                "conflicts": len(conflict_items),
-                "updated_at": stamp,
-            }, ensure_ascii=False, indent=2),
+            json.dumps(
+                {
+                    "project": project,
+                    "last_requirement": requirement,
+                    "last_version": version,
+                    "published": published,
+                    "skipped_duplicate": skipped,
+                    "conflicts": len(conflict_items),
+                    "updated_at": stamp,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
         )
         self._release_publish_lock()
         return {
@@ -286,8 +297,7 @@ class OrgStore:
         lines = self._read_lines(self.rules_path)
         revoked = {str(item.get("id")) for item in lines if item.get("status") == "retracted"}
         items = [
-            item for item in lines
-            if item.get("status") == "verified" and str(item.get("id")) not in revoked
+            item for item in lines if item.get("status") == "verified" and str(item.get("id")) not in revoked
         ]
         return items[-limit:] if limit else items
 
@@ -295,7 +305,8 @@ class OrgStore:
         items = self._read_lines(self.conflicts_path)
         resolved = {str(item.get("conflict_id")) for item in items if item.get("status") == "resolved"}
         return [
-            item for item in items
+            item
+            for item in items
             if not pending_only
             or (item.get("status") == "pending" and str(item.get("conflict_id")) not in resolved)
         ]
@@ -391,23 +402,28 @@ class OrgStore:
         key = str(rule_id).strip()
         if not any(str(item.get("id")) == key for item in self.rules()):
             raise SpecflowError(f"规则不存在或已撤回：{key}")
-        self._append(self.rules_path, {
-            "id": key,
-            "status": "retracted",
-            "text": "",
-            "retracted_at": now_iso(),
-            "retracted_by": by,
-            "reason": reason,
-            "correlation_id": correlation_id(),
-        })
+        self._append(
+            self.rules_path,
+            {
+                "id": key,
+                "status": "retracted",
+                "text": "",
+                "retracted_at": now_iso(),
+                "retracted_by": by,
+                "reason": reason,
+                "correlation_id": correlation_id(),
+            },
+        )
         lines = self._read_lines(self.rules_path)
         summary = self.summary()
-        summary.update({
-            "version": len(lines),
-            "rule_count": len(lines),
-            "retracted_count": sum(1 for item in lines if item.get("status") == "retracted"),
-            "updated_at": now_iso(),
-        })
+        summary.update(
+            {
+                "version": len(lines),
+                "rule_count": len(lines),
+                "retracted_count": sum(1 for item in lines if item.get("status") == "retracted"),
+                "updated_at": now_iso(),
+            }
+        )
         atomic_write_text(self.index_path, json.dumps(summary, ensure_ascii=False, indent=2))
         return {"retracted": True, "rule_id": key, "reason": reason}
 
@@ -421,14 +437,17 @@ class OrgStore:
             raise SpecflowError(f"非法裁决：{resolution}（可选 accept/reject/defer）")
         if not any(str(item.get("conflict_id")) == key for item in self.conflicts()):
             raise SpecflowError(f"待审冲突不存在或已裁决：{key}")
-        self._append(self.conflicts_path, {
-            "conflict_id": key,
-            "status": "resolved",
-            "resolution": resolution,
-            "resolved_at": now_iso(),
-            "resolved_by": by,
-            "correlation_id": correlation_id(),
-        })
+        self._append(
+            self.conflicts_path,
+            {
+                "conflict_id": key,
+                "status": "resolved",
+                "resolution": resolution,
+                "resolved_at": now_iso(),
+                "resolved_by": by,
+                "correlation_id": correlation_id(),
+            },
+        )
         return {"resolved": True, "conflict_id": key, "resolution": resolution}
 
     def export_bundle(self, path: Path) -> dict[str, Any]:
@@ -440,7 +459,9 @@ class OrgStore:
             "root": str(self.root),
             "rules": self.rules(),
             "conflicts": self.conflicts(),
-            "retracted": [item for item in self._read_lines(self.rules_path) if item.get("status") == "retracted"],
+            "retracted": [
+                item for item in self._read_lines(self.rules_path) if item.get("status") == "retracted"
+            ],
         }
         target = Path(path)
         atomic_write_text(target, json.dumps(bundle, ensure_ascii=False, indent=2) + "\n")
@@ -480,7 +501,11 @@ class OrgStore:
             project="imported-bundle",
             requirement=str(source.name),
             rules=rules,
-            conflicts=[str(item.get("text") or "") for item in (bundle.get("conflicts") or []) if isinstance(item, dict)],
+            conflicts=[
+                str(item.get("text") or "")
+                for item in (bundle.get("conflicts") or [])
+                if isinstance(item, dict)
+            ],
             version=f"bundle-schema-{bundle.get('schema_version', 1)}",
             by=by,
         )

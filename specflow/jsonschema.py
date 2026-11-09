@@ -2,6 +2,7 @@
 
 只支持本项目用到的关键字；遇到 $ref/oneOf 明确报错，避免"静默放过"。
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping

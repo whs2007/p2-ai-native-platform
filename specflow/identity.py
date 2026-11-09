@@ -4,6 +4,7 @@
 或 `local`（HMAC 签名令牌）时，门控默认操作人来自已验证身份，不再依赖本地默认值；
 显式 `--as` 仍可覆盖（审计/代操作）。
 """
+
 from __future__ import annotations
 
 from specflow.config import Settings

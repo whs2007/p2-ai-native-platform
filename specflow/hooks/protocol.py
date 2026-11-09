@@ -11,6 +11,7 @@
 本模块只依赖 `specflow.errors` / `specflow.util`，不 import engine/artifacts，
 保证 hook 冷启动不被 T1 模块拖慢或拖挂。
 """
+
 from __future__ import annotations
 
 import json
@@ -97,11 +98,7 @@ class HookInput:
         except OSError:  # pragma: no cover - 极端路径
             cwd = Path(cwd_raw or os.getcwd())
 
-        session_id = (
-            _text("session_id")
-            or os.environ.get("SPECFLOW_SESSION_ID")
-            or ""
-        )
+        session_id = _text("session_id") or os.environ.get("SPECFLOW_SESSION_ID") or ""
 
         tool_input = raw.get("tool_input")
         tool_response = raw.get("tool_response")
@@ -128,7 +125,7 @@ class HookOutcome:
     payload: dict[str, Any] = field(default_factory=dict)
     exit_code: int = EXIT_OK
     stderr: str = ""
-    decision: str = "allow"          # allow | block | confirm | needs_human
+    decision: str = "allow"  # allow | block | confirm | needs_human
     rule_id: str | None = None
     context_tokens: int = 0
     artifact_refs: list[str] = field(default_factory=list)
@@ -289,8 +286,7 @@ def write_outcome(outcome: HookOutcome) -> int:
     try:
         text = json.dumps(payload, ensure_ascii=False)
     except (TypeError, ValueError):  # pragma: no cover - 防御
-        text = json.dumps({"continue": True, "specflow": {"error": "payload 不可序列化"}},
-                          ensure_ascii=False)
+        text = json.dumps({"continue": True, "specflow": {"error": "payload 不可序列化"}}, ensure_ascii=False)
     _write_stdout(text)
     if outcome.stderr:
         _write_stderr(_stderr_line(outcome.stderr))

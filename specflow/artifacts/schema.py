@@ -3,6 +3,7 @@
 来源：docs/07 §4.3（与 docs/04 §4 对齐，附录字段为强校验来源）。
 `validate(artifact) -> list[str]`，空列表表示通过；`status --check`、门控、`gate approve` 共用。
 """
+
 from __future__ import annotations
 
 import re

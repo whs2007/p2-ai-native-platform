@@ -1,0 +1,75 @@
+{
+  "generated_at": "2026-11-08T20:02:02+0800",
+  "python": "3.14.2",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "iterations": 100,
+  "results": [
+    {
+      "name": "artifact_save",
+      "description": "产物写入（含 frontmatter 解析、hash、备份、索引）",
+      "samples": 100,
+      "p50_ms": 9.2453,
+      "p95_ms": 11.0852,
+      "p99_ms": 11.9726,
+      "mean_ms": 9.4219,
+      "items_per_op": 1,
+      "ops_per_s": 106.14
+    },
+    {
+      "name": "artifact_load",
+      "description": "产物读取（含 frontmatter 解析与 hash 校验）",
+      "samples": 100,
+      "p50_ms": 0.3365,
+      "p95_ms": 0.4058,
+      "p99_ms": 1.8845,
+      "mean_ms": 0.3604,
+      "items_per_op": 1,
+      "ops_per_s": 2774.6
+    },
+    {
+      "name": "gate_check",
+      "description": "门控判定（依赖状态 + front-matter + 结构契约）",
+      "samples": 100,
+      "p50_ms": 0.3703,
+      "p95_ms": 0.4414,
+      "p99_ms": 0.6386,
+      "mean_ms": 0.3842,
+      "items_per_op": 1,
+      "ops_per_s": 2603.02
+    },
+    {
+      "name": "hook_command_rules",
+      "description": "PreToolUse 命令规则（复合命令逐层判定）",
+      "samples": 100,
+      "p50_ms": 0.0192,
+      "p95_ms": 0.0209,
+      "p99_ms": 0.0236,
+      "mean_ms": 0.0194,
+      "items_per_op": 1,
+      "ops_per_s": 51538.43
+    },
+    {
+      "name": "audit_emit",
+      "description": "审计链单条追加（每条约 8 次文件系统元操作）",
+      "samples": 100,
+      "p50_ms": 139.3879,
+      "p95_ms": 153.1012,
+      "p99_ms": 160.4784,
+      "mean_ms": 140.9067,
+      "items_per_op": 1,
+      "ops_per_s": 7.1
+    },
+    {
+      "name": "audit_emit_batch50",
+      "description": "审计链批量追加 50 条（一次加锁/一次 head 与锚点落盘，语义等价）",
+      "samples": 100,
+      "p50_ms": 135.3542,
+      "p95_ms": 141.0825,
+      "p99_ms": 143.8146,
+      "mean_ms": 135.5467,
+      "items_per_op": 50,
+      "ops_per_s": 368.88
+    }
+  ],
+  "system": "Windows"
+}

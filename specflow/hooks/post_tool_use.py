@@ -4,6 +4,7 @@
 - `.spec/artifacts/*.md` → `Indexer.register_artifact`；
 - 其它文件 → `Indexer.register_file`（task_id/stage 来自上下文，source 取角色）。
 """
+
 from __future__ import annotations
 
 import os
@@ -17,7 +18,12 @@ from specflow.hooks.protocol import HookInput, HookOutcome, inject
 from specflow.util import rel_posix
 
 _WRITE_TOOLS = {
-    "write", "edit", "multiedit", "multi_edit", "notebookedit", "apply_patch",
+    "write",
+    "edit",
+    "multiedit",
+    "multi_edit",
+    "notebookedit",
+    "apply_patch",
 }
 _PATH_KEYS = ("file_path", "path", "filepath", "target_file", "notebook_path")
 _TASK_FLAG_RE = re.compile(r"--task[=\s]+(\S+)")
@@ -71,7 +77,8 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
     path_text = _extract_path(payload.tool_input or {})
     if not path_text:
         return inject(
-            "PostToolUse", "",
+            "PostToolUse",
+            "",
             meta={"tracked": None, "index_updated": False, "warnings": ["写类工具未提供 file_path"]},
         )
 
@@ -88,11 +95,14 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
         os.environ.get("SPECFLOW_ROLE"),
     ).lower()
     source = role if role in {"test_writer", "executor"} else "executor"
-    task_id = _first_text(
-        payload.raw.get("task_id"),
-        os.environ.get("SPECFLOW_TASK_ID"),
-        _task_id_from_state(state),
-    ) or None
+    task_id = (
+        _first_text(
+            payload.raw.get("task_id"),
+            os.environ.get("SPECFLOW_TASK_ID"),
+            _task_id_from_state(state),
+        )
+        or None
+    )
 
     try:
         from specflow.artifacts.indexer import Indexer  # 延迟导入：T1 模块

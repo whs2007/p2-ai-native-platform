@@ -10,6 +10,7 @@
 注意：stub 只返回 `specflow/platforms/mock_data/*.json` 的预置数据，
 用于验证“换实现不改调用方”，不是真实企业系统。
 """
+
 from __future__ import annotations
 
 import argparse

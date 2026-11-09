@@ -1,4 +1,5 @@
 """Planner：任务 → ≤8 步 TDD 计划（docs/07 §5.8）。"""
+
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -57,9 +58,7 @@ class Planner(BaseAgent):
                 howto="在 tasks.md 中补齐该任务的 files[]（至少 1 个文件）。",
             )
         result = self.invoke(ctx)
-        steps = self._validate_steps(
-            result.data.get("steps"), declared, task_id, ctx.project_dir
-        )
+        steps = self._validate_steps(result.data.get("steps"), declared, task_id, ctx.project_dir)
         return AgentResult(
             data={"steps": steps},
             usage=result.usage,

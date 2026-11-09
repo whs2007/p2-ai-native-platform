@@ -6,6 +6,7 @@
 - 只追加：不改既有规则；`§2` 硬上限 30 条，超限抛 `UsageError`；
 - 版本号 `vX.Y → vX.(Y+1)`，`§5 变更记录` 追加一行；写入前备份旧文件（`backup_path`）。
 """
+
 from __future__ import annotations
 
 import difflib

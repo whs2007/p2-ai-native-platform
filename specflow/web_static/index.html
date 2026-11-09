@@ -344,8 +344,13 @@ function toast(message, kind) {
   clearTimeout(node._timer);
   node._timer = setTimeout(() => { node.className = 'toast ' + (kind || ''); }, 2800);
 }
+// 与后端 _CSRF_HEADER/_CSRF_VALUE 对应：跨站点无法给 fetch 附加自定义头，
+// 因此「带上它」就证明请求来自本页脚本，而不是别的站点借 Cookie 发起。
+const CSRF_HEADERS = { 'X-Specflow-Request': 'web-console' };
 async function api(path, options) {
-  const res = await fetch(path, options || {});
+  const opts = Object.assign({}, options || {});
+  opts.headers = Object.assign({}, CSRF_HEADERS, opts.headers || {});
+  const res = await fetch(path, opts);
   let data = {};
   try { data = await res.json(); } catch (err) { data = {}; }
   if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
@@ -610,7 +615,7 @@ async function runCommand(command) {
   el('run-btn').disabled = true; el('next-run').disabled = true;
   appendLog('$ specflow run "' + command + '"', 'meta');
   try {
-    const res = await fetch('/api/run/stream?cmd=' + encodeURIComponent(command));
+    const res = await fetch('/api/run/stream?cmd=' + encodeURIComponent(command), { headers: CSRF_HEADERS });
     if (!res.body) throw new Error('当前浏览器不支持流式响应');
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -685,7 +690,7 @@ function termFill(command) {
   el('term-cmd').focus();
 }
 async function streamEvents(url, onEvent) {
-  const res = await fetch(url);
+  const res = await fetch(url, { headers: CSRF_HEADERS });
   if (!res.body) throw new Error('当前浏览器不支持流式响应');
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

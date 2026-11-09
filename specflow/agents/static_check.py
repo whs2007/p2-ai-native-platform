@@ -7,6 +7,7 @@
 启用条件：`SPECFLOW_STATIC_CHECKS=1` 或 `PLATFORM_MODE=local`（见
 `Settings.effective_static_checks`）；mock 演示默认关闭，保持原有确定性。
 """
+
 from __future__ import annotations
 
 import ast
@@ -19,10 +20,15 @@ from specflow.util import rel_posix
 __all__ = ["BANNED_CALLS", "SHELL_CALLS", "check_implementation"]
 
 BANNED_CALLS = frozenset({"eval", "exec", "os.system", "compile", "__import__"})
-SHELL_CALLS = frozenset({
-    "subprocess.run", "subprocess.Popen", "subprocess.call",
-    "subprocess.check_output", "os.popen",
-})
+SHELL_CALLS = frozenset(
+    {
+        "subprocess.run",
+        "subprocess.Popen",
+        "subprocess.call",
+        "subprocess.check_output",
+        "os.popen",
+    }
+)
 _STATIC_ACTION = "移除动态执行/危险调用后重跑；确需使用时在 design.md 选型表中登记理由"
 _SHELL_ACTION = "去掉 shell=True，改用参数列表调用，避免命令注入"
 
@@ -58,30 +64,36 @@ def check_implementation(project_dir: Path, files: Iterable[Path | str]) -> list
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
         except (SyntaxError, ValueError, OSError) as exc:
-            issues.append({
-                "case": f"<static:{rel}>",
-                "error": f"语法解析失败：{exc}"[:500],
-                "action": _STATIC_ACTION,
-            })
+            issues.append(
+                {
+                    "case": f"<static:{rel}>",
+                    "error": f"语法解析失败：{exc}"[:500],
+                    "action": _STATIC_ACTION,
+                }
+            )
             continue
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             name = _call_name(node.func)
             if name in BANNED_CALLS:
-                issues.append({
-                    "case": f"<static:{rel}:L{getattr(node, 'lineno', 0)}>",
-                    "error": f"禁止动态执行调用 {name}()",
-                    "action": _STATIC_ACTION,
-                })
+                issues.append(
+                    {
+                        "case": f"<static:{rel}:L{getattr(node, 'lineno', 0)}>",
+                        "error": f"禁止动态执行调用 {name}()",
+                        "action": _STATIC_ACTION,
+                    }
+                )
             elif name in SHELL_CALLS and any(
                 keyword.arg == "shell" and _truthy(keyword.value) for keyword in node.keywords
             ):
-                issues.append({
-                    "case": f"<static:{rel}:L{getattr(node, 'lineno', 0)}>",
-                    "error": f"{name}() 使用了 shell=True",
-                    "action": _SHELL_ACTION,
-                })
+                issues.append(
+                    {
+                        "case": f"<static:{rel}:L{getattr(node, 'lineno', 0)}>",
+                        "error": f"{name}() 使用了 shell=True",
+                        "action": _SHELL_ACTION,
+                    }
+                )
     return issues
 
 

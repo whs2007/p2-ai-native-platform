@@ -9,6 +9,7 @@
 一次性访问令牌（写进 URL + HttpOnly Cookie），所有 API 请求校验令牌；阶段命令走
 白名单校验；产物 / Trace 读取做路径穿越防护。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -24,6 +25,7 @@ import shlex
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from collections.abc import Iterator
 from http.cookies import SimpleCookie
@@ -37,6 +39,36 @@ from specflow.config import Settings
 from specflow.errors import SpecflowError, UsageError
 
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+#: CSRF 双提交：改变状态的操作必须带这个自定义头。
+#: 跨站在没有 CORS 预检许可的情况下无法给 fetch 附加自定义头，因此「带头」本身即证明调用来自
+#: 同源脚本，而不是别的站点借浏览器自动携带 Cookie 发起的请求。
+_CSRF_HEADER = "X-Specflow-Request"
+_CSRF_VALUE = "web-console"
+
+#: 安全响应头。CSP 必须保留 'unsafe-inline'：控制台是单文件页面，脚本与样式都是内联的。
+_SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; "
+        "script-src 'self' 'unsafe-inline'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "frame-ancestors 'none'; "
+        "base-uri 'none'; "
+        "form-action 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+
+#: 写操作限流：每个客户端 IP 的令牌桶（容量 / 每秒补充）。防止误点、脚本刷、以及
+#: 「一次操作触发多次审计写入」把磁盘打满。
+_RATE_CAPACITY = 10.0
+_RATE_REFILL_PER_S = 1.0
+_rate_lock = threading.Lock()
+_rate_buckets: dict[str, tuple[float, float]] = {}  # ip -> (tokens, last_ts)
 
 log = logging.getLogger(__name__)
 
@@ -298,8 +330,18 @@ def run_stage_events(settings: Settings, command_line: str) -> Iterator[dict[str
 # 终端模式（通用 CLI 子命令）
 # --------------------------------------------------------------------------- #
 _ALLOWED_CLI = {
-    "status", "doctor", "init", "run", "stage", "gate", "restore", "unlock",
-    "--version", "-h", "--help", "help",
+    "status",
+    "doctor",
+    "init",
+    "run",
+    "stage",
+    "gate",
+    "restore",
+    "unlock",
+    "--version",
+    "-h",
+    "--help",
+    "help",
 }
 
 
@@ -330,9 +372,15 @@ def run_cli_events(settings: Settings, command_line: str) -> Iterator[dict[str, 
     env["PYTHONIOENCODING"] = "utf-8"
     yield {"type": "start", "argv": command_line, "cwd": str(settings.project_dir)}
     proc = subprocess.Popen(
-        argv, cwd=str(settings.project_dir),
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace", bufsize=1, env=env,
+        argv,
+        cwd=str(settings.project_dir),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        env=env,
     )
     if proc.stdout is None:  # pragma: no cover - PIPE 已强制，仅防御
         raise SpecflowError("子进程 stdout 不可用，无法流式输出日志")
@@ -376,6 +424,84 @@ class Handler(BaseHTTPRequestHandler):
             supplied = self._cookie_token()
         return hmac.compare_digest(str(supplied), expected)
 
+    # ---- CSRF：自定义头双提交 ----
+    def _csrf_ok(self) -> bool:
+        return str(self.headers.get(_CSRF_HEADER) or "") == _CSRF_VALUE
+
+    # ---- 限流：按 IP 的令牌桶 ----
+    def _rate_ok(self, cost: float = 1.0) -> bool:
+        ip = self.client_address[0] if self.client_address else "unknown"
+        now = time.monotonic()
+        with _rate_lock:
+            tokens, last = _rate_buckets.get(ip, (_RATE_CAPACITY, now))
+            tokens = min(_RATE_CAPACITY, tokens + (now - last) * _RATE_REFILL_PER_S)
+            if tokens < cost:
+                _rate_buckets[ip] = (tokens, now)
+                return False
+            _rate_buckets[ip] = (tokens - cost, now)
+            # 顺手清理长期不活跃的桶，避免 IP 爆炸增长
+            if len(_rate_buckets) > 512:
+                for key, (_, stamp) in list(_rate_buckets.items()):
+                    if now - stamp > 600:
+                        _rate_buckets.pop(key, None)
+            return True
+
+    # ---- 审计闭环：Web 上的状态变更也要进防篡改链 ----
+    def _audit(
+        self,
+        action: str,
+        *,
+        outcome: str,
+        resource: str = "",
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """写一条审计事件；企业档未启用时静默跳过。"""
+        from specflow.enterprise.audit import AuditLog
+
+        chain = AuditLog.from_settings(self.settings)
+        if not chain.enabled:
+            return
+        chain.emit(
+            action=action,
+            outcome=outcome,
+            actor=str(getattr(self.settings, "owner", "") or "web-console"),
+            roles=(getattr(self.settings, "enterprise_default_role", "") or "web-console",),
+            resource=resource,
+            detail=detail or {},
+        )
+
+    def _audit_guard(self, action: str, *, resource: str, detail: dict[str, Any] | None = None) -> bool:
+        """写操作前置审计。
+
+        拿不到审计写锁就**拒绝执行**（ADR-013）：审计缺失的操作等于没被审计的操作。
+        返回 False 表示已响应错误，调用方应立即返回。
+        """
+        from specflow.enterprise.audit import AuditContention
+
+        try:
+            self._audit(action, outcome="intent", resource=resource, detail=detail)
+        except AuditContention as exc:
+            log.warning("web audit contention: %s", exc.message)
+            self._error("审计链写入竞争，操作已拒绝（请稍后重试）", status=503)
+            return False
+        return True
+
+    def _audit_result(
+        self,
+        action: str,
+        *,
+        outcome: str,
+        resource: str,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        """写操作结果审计。失败只记日志——操作已经发生，不能因为记账失败改变用户看到的结果。"""
+        from specflow.enterprise.audit import AuditContention
+
+        try:
+            self._audit(action, outcome=outcome, resource=resource, detail=detail)
+        except AuditContention as exc:
+            log.error("web audit result dropped (%s %s): %s", action, outcome, exc.message)
+
     # ---- 基础响应 ----
     def _json(self, payload: Any, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -383,6 +509,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        for key, value in _SECURITY_HEADERS.items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -412,9 +540,28 @@ class Handler(BaseHTTPRequestHandler):
                 cookie = str(raw) if raw and hmac.compare_digest(str(raw), expected) else None
                 return self._static("index.html", set_cookie=cookie)
             if path.startswith("/static/"):
-                return self._static(path[len("/static/"):])
+                return self._static(path[len("/static/") :])
             if path == "/api/health":
                 return self._json({"ok": True, "version": __version__})
+            if path == "/metrics":
+                # 已受 _authorized 保护：指标会暴露阶段名与运行节奏，不适合匿名可读。
+                from specflow.observability import render_event_metrics
+
+                window = parse_qs(parsed.query).get("days", ["7"])[0]
+                try:
+                    days = max(1, int(window))
+                except ValueError:
+                    days = 7
+                body = render_event_metrics(self.settings, window_days=days).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                for key, value in _SECURITY_HEADERS.items():
+                    self.send_header(key, value)
+                self.end_headers()
+                self.wfile.write(body)
+                return None
             if path == "/api/state":
                 check = parse_qs(parsed.query).get("check", ["0"])[0] in {"1", "true", "yes"}
                 return self._json(build_state_payload(self.settings, check=check))
@@ -436,10 +583,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True, **read_trace(self.settings, name)})
             if path == "/api/run/stream":
                 command_line = parse_qs(parsed.query).get("cmd", [""])[0]
-                return self._sse(command_line, run_stage_events)
+                if not self._csrf_ok():
+                    return self._error("缺少 CSRF 头，拒绝执行", status=403)
+                if not self._rate_ok():
+                    return self._error("操作过于频繁，请稍后重试", status=429)
+                if not self._audit_guard("web.run", resource=f"stage:{command_line}"):
+                    return None
+                return self._sse(
+                    command_line,
+                    run_stage_events,
+                    audit_action="web.run",
+                    audit_resource=f"stage:{command_line}",
+                )
             if path == "/api/cli/stream":
                 command_line = parse_qs(parsed.query).get("cmd", [""])[0]
-                return self._sse(command_line, run_cli_events)
+                if not self._csrf_ok():
+                    return self._error("缺少 CSRF 头，拒绝执行", status=403)
+                if not self._rate_ok():
+                    return self._error("操作过于频繁，请稍后重试", status=429)
+                if not self._audit_guard("web.cli", resource=f"cli:{command_line}"):
+                    return None
+                return self._sse(
+                    command_line,
+                    run_cli_events,
+                    audit_action="web.cli",
+                    audit_resource=f"cli:{command_line}",
+                )
             return self._error("Not Found", status=404)
         except (ValueError, FileNotFoundError) as exc:
             return self._error(str(exc), status=400)
@@ -451,6 +620,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._authorized():
             return self._error("未授权：需要 Web 访问令牌", status=401)
+        if not self._csrf_ok():
+            return self._error("缺少 CSRF 头，拒绝执行", status=403)
+        if not self._rate_ok():
+            return self._error("操作过于频繁，请稍后重试", status=429)
         try:
             body = self._body()
             if path == "/api/gate":
@@ -478,6 +651,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", _CONTENT_TYPES.get(target.suffix, "application/octet-stream"))
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-cache")
+        for key, value in _SECURITY_HEADERS.items():
+            self.send_header(key, value)
         if set_cookie:
             self.send_header(
                 "Set-Cookie",
@@ -497,47 +672,89 @@ class Handler(BaseHTTPRequestHandler):
             return self._error("缺少门控名")
         if action not in {"approve", "reject", "supersede", "revise"}:
             return self._error("非法门控动作")
+        if not self._audit_guard("web.gate", resource=f"gate:{name}", detail={"action": action}):
+            return None
         try:
-            result = gate_action(
-                self.settings, action=action, name=name, by=self.settings.owner, note=note
-            )
+            result = gate_action(self.settings, action=action, name=name, by=self.settings.owner, note=note)
         except SpecflowError as exc:
+            self._audit_result(
+                "web.gate",
+                outcome="error",
+                resource=f"gate:{name}",
+                detail={"action": action, "error": exc.message},
+            )
             return self._error(exc.render(), status=400)
+        self._audit_result(
+            "web.gate",
+            outcome="ok",
+            resource=f"gate:{name}",
+            detail={"action": action, "note": note},
+        )
         return self._json({"ok": True, "summary": result["summary"], "action": action, "name": name})
 
     def _init(self) -> None:
         from specflow.cli import cmd_init
 
+        if not self._audit_guard("web.init", resource=f"project:{self.settings.project_dir}"):
+            return None
         args = argparse.Namespace(target=str(self.settings.project_dir), force=False)
         buffer = io.StringIO()
         with contextlib.redirect_stdout(buffer):
             code = cmd_init(args, self.settings)
+        self._audit_result(
+            "web.init",
+            outcome="ok" if code == 0 else "error",
+            resource=f"project:{self.settings.project_dir}",
+            detail={"exit_code": code},
+        )
         return self._json({"ok": code == 0, "output": buffer.getvalue()})
 
     # ---- SSE ----
-    def _sse(self, command_line: str, runner: Any) -> None:
+    def _sse(
+        self,
+        command_line: str,
+        runner: Any,
+        *,
+        audit_action: str = "",
+        audit_resource: str = "",
+    ) -> None:
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("Connection", "close")
+        for key, value in _SECURITY_HEADERS.items():
+            self.send_header(key, value)
         self.end_headers()
         self.close_connection = True
 
         def send(payload: dict[str, Any]) -> None:
-            self.wfile.write(
-                f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
-            )
+            self.wfile.write(f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode())
             self.wfile.flush()
 
+        outcome = "ok"
+        error_text = ""
         try:
             for event in runner(self.settings, command_line):
                 send(event)
         except (BrokenPipeError, ConnectionResetError):
+            outcome = "aborted"
             return
         except Exception as exc:
+            outcome = "error"
+            error_text = f"{type(exc).__name__}: {exc}"
             log.exception("run failed")
-            send({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
+            send({"type": "error", "message": error_text})
+        finally:
+            if audit_action:
+                self._audit_result(
+                    audit_action,
+                    outcome=outcome,
+                    resource=audit_resource,
+                    detail={"command": command_line, "error": error_text}
+                    if error_text
+                    else {"command": command_line},
+                )
 
 
 # --------------------------------------------------------------------------- #
@@ -581,8 +798,9 @@ def serve(
     url = f"http://{host}:{server.server_address[1]}/"
     login_url = f"{url}?token={quote(token)}" if token else url
     print(f"[specflow] web 控制台: {login_url}")
-    print("[specflow] 访问令牌已包含在 URL 中；首次打开会写入 HttpOnly Cookie，"
-          "也可改用请求头 X-Specflow-Token")
+    print(
+        "[specflow] 访问令牌已包含在 URL 中；首次打开会写入 HttpOnly Cookie，也可改用请求头 X-Specflow-Token"
+    )
     print(f"[specflow] 目标仓库: {settings.project_dir}（模式 {settings.effective_llm_mode}）")
     if host not in _LOCAL_HOSTS:
         print("[specflow] 警告：已绑定非本机地址，请确认所在网络可信")

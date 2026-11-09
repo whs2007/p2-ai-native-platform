@@ -1,4 +1,5 @@
 """索引：artifacts.json + index.md 三节（docs/07 §3.2 / §4.4、AC-18）。"""
+
 from __future__ import annotations
 
 import json

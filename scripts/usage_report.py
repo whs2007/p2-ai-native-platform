@@ -8,6 +8,7 @@
     python scripts/usage_report.py
     python scripts/usage_report.py --project-dir .demo/visit-import
 """
+
 from __future__ import annotations
 
 import argparse

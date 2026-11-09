@@ -1,4 +1,5 @@
 """Settings 单元测试：优先级、模式解析、派生路径（docs/07 §2.1）。"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -21,13 +22,9 @@ def test_defaults_and_derived_paths(tmp_path: Path) -> None:
 
 def test_auto_mode_uses_key(tmp_path: Path) -> None:
     # 平台根目录可能存在开发者本地 .env（含真实 Key），显式清空 key 以保证用例与机器无关
-    no_key = Settings.load(
-        project_dir=tmp_path, overrides={"LLM_MODE": "auto", "LLM_API_KEY": ""}
-    )
+    no_key = Settings.load(project_dir=tmp_path, overrides={"LLM_MODE": "auto", "LLM_API_KEY": ""})
     assert no_key.effective_llm_mode == "mock"
-    live = Settings.load(
-        project_dir=tmp_path, overrides={"LLM_MODE": "auto", "LLM_API_KEY": "sk-test"}
-    )
+    live = Settings.load(project_dir=tmp_path, overrides={"LLM_MODE": "auto", "LLM_API_KEY": "sk-test"})
     assert live.effective_llm_mode == "live"
 
 

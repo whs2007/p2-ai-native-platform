@@ -8,6 +8,7 @@
   未知 fixture、未知 doc_id、未登记的 rpc 方法一律抛 `UsageError`，把 fixture
   问题暴露在演示现场而不是静默降级。
 """
+
 from __future__ import annotations
 
 import copy
@@ -59,12 +60,9 @@ class MockPlatform:
 
         # 实例内可变状态：认领关系 / 新建的 feature / 绑定关系
         self._claimed: dict[str, str | None] = {
-            str(doc.get("doc_id")): doc.get("claimed_by")
-            for doc in self._documents()
+            str(doc.get("doc_id")): doc.get("claimed_by") for doc in self._documents()
         }
-        self._features: list[dict[str, Any]] = copy.deepcopy(
-            self._feature_data.get("features") or []
-        )
+        self._features: list[dict[str, Any]] = copy.deepcopy(self._feature_data.get("features") or [])
         self._bindings: list[dict[str, Any]] = []
 
     # ------------------------------------------------------------------ #

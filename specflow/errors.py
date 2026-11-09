@@ -2,6 +2,7 @@
 
 退出码：0 成功 · 2 门控/规则硬阻断 · 3 需人工介入 · 1 运行错误。
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable

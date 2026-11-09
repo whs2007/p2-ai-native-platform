@@ -1,4 +1,5 @@
 """阶段状态机：`.spec/state.json`（docs/07 §3.1 / §5.3）。"""
+
 from __future__ import annotations
 
 import json
@@ -196,3 +197,46 @@ def test_save_is_atomic_no_tmp_files(tmp_path: Path) -> None:
 
 def test_stage_order_constant() -> None:
     assert STAGE_ORDER == ("S0A", "S0B", "S1", "S2", "S3", "S4", "S5", "S6", "S7")
+
+
+# ---------------------------------------------------------------------- #
+# ADR-020：损坏隔离，而不是静默清零
+# ---------------------------------------------------------------------- #
+def test_corrupt_state_is_quarantined_not_silently_reset(tmp_path: Path, capsys) -> None:
+    """坏 JSON 应留下现场 + 显式告警，进度不被无声吞掉。"""
+    store = make_store(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text("{ not valid json", encoding="utf-8")
+
+    state = store.load()
+
+    assert state.stage == "S0A"  # 从空白启动，但必须有痕迹
+    assert store.last_recovery is not None
+    assert store.last_recovery.exists()
+    assert store.last_recovery.read_text(encoding="utf-8") == "{ not valid json"
+    assert "已损坏并被隔离" in capsys.readouterr().err
+
+
+def test_non_object_state_is_quarantined(tmp_path: Path) -> None:
+    """合法 JSON 但顶层不是对象（[] / 123）也必须隔离。"""
+    store = make_store(tmp_path)
+    store.path.parent.mkdir(parents=True, exist_ok=True)
+    store.path.write_text("[1, 2, 3]", encoding="utf-8")
+
+    store.load()
+
+    assert store.last_recovery is not None
+    assert store.last_recovery.read_text(encoding="utf-8") == "[1, 2, 3]"
+
+
+def test_healthy_state_is_never_quarantined(tmp_path: Path) -> None:
+    """阴性对照：正常文件不能被误隔离。"""
+    store = make_store(tmp_path)
+    state = State(stage="S3", owner="tester")
+    store.save(state)
+
+    loaded = store.load()
+
+    assert loaded.stage == "S3"
+    assert store.last_recovery is None
+    assert not list(store.path.parent.glob("state.json.corrupt-*"))

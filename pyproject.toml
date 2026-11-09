@@ -4,28 +4,52 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "specflow"
-version = "3.0.0"
+version = "3.2.0"
 description = "Spec-driven agentic software engineering pipeline: 9 stage commands, 4 hooks, multi-role TDD"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "storymaker" }]
+keywords = [
+    "spec-driven-development",
+    "ai-agents",
+    "llm",
+    "code-generation",
+    "tdd",
+    "developer-tools",
+    "workflow-engine",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typed",
+]
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/storymaker/specflow"
-Issues = "https://github.com/storymaker/specflow/issues"
-Changelog = "https://github.com/storymaker/specflow/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/whs2007/p2-ai-native-platform"
+Issues = "https://github.com/whs2007/p2-ai-native-platform/issues"
+Changelog = "https://github.com/whs2007/p2-ai-native-platform/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/whs2007/p2-ai-native-platform/tree/main/docs"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0",
-    "pytest-cov>=5.0",
-    "ruff>=0.6",
-    "mypy>=1.10",
-    "bandit>=1.7",
-    "build>=1.2",
-    "twine>=5.0",
+    "pytest>=8.0,<10",
+    "pytest-cov>=5.0,<8",
+    "ruff>=0.17,<0.18",
+    "mypy>=1.10,<3",
+    "bandit>=1.7,<2",
+    "build>=1.2,<2",
+    "twine>=5.0,<7",
 ]
 
 [project.scripts]
@@ -35,7 +59,14 @@ specflow = "specflow.cli:entrypoint"
 include = ["specflow*"]
 
 [tool.setuptools.package-data]
-specflow = ["templates/*", "platforms/mock_data/*.json", "skills/*/SKILL.md", "hooks.json", "web_static/*"]
+specflow = [
+    "py.typed",
+    "templates/*",
+    "platforms/mock_data/*.json",
+    "skills/*/SKILL.md",
+    "hooks.json",
+    "web_static/*",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -4,6 +4,7 @@
 deny 必须带替代方案。C 类需要上下文（stage / role / tasks.md 当前任务），
 上下文来源优先级：事件载荷字段 > 环境变量 > `state.last_command --task` 推断。
 """
+
 from __future__ import annotations
 
 import json

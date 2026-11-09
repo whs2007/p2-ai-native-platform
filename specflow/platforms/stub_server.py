@@ -12,6 +12,7 @@
     PLATFORM_MODE=live PLATFORM_BASE_URL=http://127.0.0.1:8765 \
     PLATFORM_TOKEN=dev-token python -m specflow run "/prd-input --doc DOC-2041"
 """
+
 from __future__ import annotations
 
 import copy
@@ -167,19 +168,24 @@ class _StubHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/v1/docs":
             items = [
-                {"doc_id": d.get("doc_id"), "title": d.get("title"), "status": d.get("status"), "url": d.get("url")}
+                {
+                    "doc_id": d.get("doc_id"),
+                    "title": d.get("title"),
+                    "status": d.get("status"),
+                    "url": d.get("url"),
+                }
                 for d in stub._documents()
             ]
             self._send(200, {"items": items})
             return
         if path.startswith("/api/v1/docs/") and path.endswith("/download"):
-            doc_id = unquote(path[len("/api/v1/docs/"): -len("/download")])
+            doc_id = unquote(path[len("/api/v1/docs/") : -len("/download")])
             doc = stub.document(doc_id)
             body = str(doc.get("text") or "").encode("utf-8")
             self._send_bytes(200, body, "text/markdown; charset=utf-8", f"{doc_id}.md")
             return
         if path.startswith("/api/v1/docs/"):
-            doc_id = unquote(path[len("/api/v1/docs/"):])
+            doc_id = unquote(path[len("/api/v1/docs/") :])
             doc = stub.document(doc_id)
             self._send(
                 200,
@@ -193,14 +199,14 @@ class _StubHandler(BaseHTTPRequestHandler):
             )
             return
         if path.startswith("/api/v1/features/") and path.endswith("/contract"):
-            feature_id = unquote(path[len("/api/v1/features/"): -len("/contract")])
+            feature_id = unquote(path[len("/api/v1/features/") : -len("/contract")])
             contract = stub.feature(feature_id).get("contract")
             if not isinstance(contract, dict):
                 raise KeyError(f"feature {feature_id} 无 contract")
             self._send(200, copy.deepcopy(contract))
             return
         if path.startswith("/api/v1/pipelines/"):
-            run_id = unquote(path[len("/api/v1/pipelines/"):])
+            run_id = unquote(path[len("/api/v1/pipelines/") :])
             runs = stub.pipeline.get("runs") or {}
             run = runs.get(run_id)
             if not isinstance(run, dict):
@@ -224,18 +230,26 @@ class _StubHandler(BaseHTTPRequestHandler):
         stub = self.stub
         body = self._body()
         if path.startswith("/api/v1/docs/") and path.endswith("/claim"):
-            doc_id = unquote(path[len("/api/v1/docs/"): -len("/claim")])
+            doc_id = unquote(path[len("/api/v1/docs/") : -len("/claim")])
             stub.document(doc_id)
             owner = str(body.get("owner") or "")
             existing = stub.claimed.get(doc_id)
             if existing and existing != owner:
-                self._send(200, {"doc_id": doc_id, "claimed_by": existing, "claimed": False, "reason": f"已被 {existing} 认领"})
+                self._send(
+                    200,
+                    {
+                        "doc_id": doc_id,
+                        "claimed_by": existing,
+                        "claimed": False,
+                        "reason": f"已被 {existing} 认领",
+                    },
+                )
                 return
             stub.claimed[doc_id] = owner
             self._send(200, {"doc_id": doc_id, "claimed_by": owner, "claimed": True})
             return
         if path.startswith("/api/v1/docs/") and path.endswith("/ocr"):
-            doc_id = unquote(path[len("/api/v1/docs/"): -len("/ocr")])
+            doc_id = unquote(path[len("/api/v1/docs/") : -len("/ocr")])
             doc = stub.document(doc_id)
             images = copy.deepcopy(doc.get("images") or [])
             text = "\n".join(str(img.get("text", "")) for img in images if img.get("text"))
@@ -246,7 +260,16 @@ class _StubHandler(BaseHTTPRequestHandler):
             owner = str(body.get("owner") or "")
             for feature in stub.features:
                 if name in {str(feature.get("name", "")), str(feature.get("title", ""))}:
-                    self._send(200, {"feature_id": feature.get("feature_id"), "name": feature.get("name"), "branch": feature.get("branch"), "owner": owner or feature.get("owner"), "created": False})
+                    self._send(
+                        200,
+                        {
+                            "feature_id": feature.get("feature_id"),
+                            "name": feature.get("name"),
+                            "branch": feature.get("branch"),
+                            "owner": owner or feature.get("owner"),
+                            "created": False,
+                        },
+                    )
                     return
             feature_id = stub.next_feature_id()
             branch = f"feature/{_slugify(name)}"
@@ -271,12 +294,19 @@ class _StubHandler(BaseHTTPRequestHandler):
                 },
             }
             stub.features.append(created)
-            self._send(200, {"feature_id": feature_id, "name": name, "branch": branch, "owner": owner, "created": True})
+            self._send(
+                200,
+                {"feature_id": feature_id, "name": name, "branch": branch, "owner": owner, "created": True},
+            )
             return
         if path.startswith("/api/v1/features/") and path.endswith("/bind"):
-            feature_id = unquote(path[len("/api/v1/features/"): -len("/bind")])
+            feature_id = unquote(path[len("/api/v1/features/") : -len("/bind")])
             feature = stub.feature(feature_id)
-            binding = {"feature_id": feature.get("feature_id"), "task_id": str(body.get("task_id") or ""), "branch": body.get("branch") or feature.get("branch")}
+            binding = {
+                "feature_id": feature.get("feature_id"),
+                "task_id": str(body.get("task_id") or ""),
+                "branch": body.get("branch") or feature.get("branch"),
+            }
             stub.bindings.append(binding)
             self._send(200, {**binding, "bound": True})
             return
@@ -285,20 +315,26 @@ class _StubHandler(BaseHTTPRequestHandler):
             runs = stub.pipeline.get("runs") or {}
             if not isinstance(run_id, str) or run_id not in runs:
                 raise KeyError("default_run_id")
-            self._send(200, {"run_id": run_id, "branch": body.get("branch") or runs[run_id].get("branch", "")})
+            self._send(
+                200, {"run_id": run_id, "branch": body.get("branch") or runs[run_id].get("branch", "")}
+            )
             return
         if path.startswith("/api/v1/rpc/"):
-            method = unquote(path[len("/api/v1/rpc/"):])
+            method = unquote(path[len("/api/v1/rpc/") :])
             methods = stub.rpc.get("methods") or {}
             entry = methods.get(method)
             if not isinstance(entry, dict):
                 raise KeyError(f"未知 rpc 方法：{method}")
-            self._send(200, {"ok": True, "method": method, "result": copy.deepcopy(entry.get("result") or {})})
+            self._send(
+                200, {"ok": True, "method": method, "result": copy.deepcopy(entry.get("result") or {})}
+            )
             return
         self._send(404, {"error": "not_found", "message": path})
 
 
-def make_server(host: str = "127.0.0.1", port: int = 0, token: str = "dev-token", verbose: bool = False) -> StubPlatformServer:  # nosec B107
+def make_server(
+    host: str = "127.0.0.1", port: int = 0, token: str = "dev-token", verbose: bool = False
+) -> StubPlatformServer:  # nosec B107
     server = StubPlatformServer((host, port), token=token)
     server.verbose = verbose  # type: ignore[attr-defined]
     return server

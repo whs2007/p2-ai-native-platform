@@ -1,4 +1,5 @@
 """Web 控制台：数据聚合 / 安全校验 / HTTP 冒烟。"""
+
 from __future__ import annotations
 
 import json
@@ -142,3 +143,148 @@ def test_remote_bind_requires_explicit_opt_in(tmp_path):
     server = make_server(make_settings(tmp_path), port=0, allow_remote=True)
     assert server.access_token
     server.server_close()
+
+
+# ---------------------------------------------------------------------- #
+# 安全加固：CSRF 双提交 / 安全响应头 / 限流 / 审计闭环 / 指标出口
+# ---------------------------------------------------------------------- #
+CSRF = {"X-Specflow-Request": "web-console"}
+
+
+class _Server:
+    """起一个真 HTTP 服务，返回 (base_url, token)；退出时清理。"""
+
+    def __init__(self, settings: Settings) -> None:
+        self.server = make_server(settings, port=0)
+        self.token = self.server.access_token
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def auth(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = {"X-Specflow-Token": self.token}
+        headers.update(extra or {})
+        return headers
+
+    def post(self, path: str, extra: dict[str, str] | None = None, body: dict | None = None):
+        request = urllib.request.Request(
+            self.base + path,
+            data=json.dumps(body or {}).encode("utf-8"),
+            headers=self.auth({"Content-Type": "application/json", **(extra or {})}),
+            method="POST",
+        )
+        return urllib.request.urlopen(request, timeout=5)
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=5)
+
+
+def test_post_requires_csrf_header(tmp_path):
+    import urllib.error
+
+    from specflow import web as web_module
+
+    web_module._rate_buckets.clear()
+    srv = _Server(make_settings(tmp_path))
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            srv.post("/api/check")
+        assert exc.value.code == 403
+
+        with srv.post("/api/check", CSRF) as response:
+            assert response.status == 200
+    finally:
+        srv.close()
+
+
+def test_security_headers_present(tmp_path):
+    srv = _Server(make_settings(tmp_path))
+    try:
+        request = urllib.request.Request(srv.base + "/api/health", headers=srv.auth())
+        with urllib.request.urlopen(request, timeout=5) as response:
+            headers = response.headers
+        assert "frame-ancestors 'none'" in headers.get("Content-Security-Policy", "")
+        assert headers.get("X-Content-Type-Options") == "nosniff"
+        assert headers.get("X-Frame-Options") == "DENY"
+        assert headers.get("Referrer-Policy") == "no-referrer"
+    finally:
+        srv.close()
+
+
+def test_write_rate_limit_rejects_burst(tmp_path, monkeypatch):
+    import urllib.error
+
+    from specflow import web as web_module
+
+    monkeypatch.setattr(web_module, "_RATE_CAPACITY", 2.0)
+    monkeypatch.setattr(web_module, "_RATE_REFILL_PER_S", 0.0)
+    web_module._rate_buckets.clear()
+
+    srv = _Server(make_settings(tmp_path))
+    try:
+        srv.post("/api/check", CSRF)
+        srv.post("/api/check", CSRF)
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            srv.post("/api/check", CSRF)
+        assert exc.value.code == 429
+    finally:
+        srv.close()
+        web_module._rate_buckets.clear()
+
+
+def test_metrics_endpoint_requires_token_and_exports_events(tmp_path):
+    import urllib.error
+
+    settings = Settings.load(tmp_path, {"LLM_MODE": "mock"})
+    from specflow.observability import stage_events_path
+
+    record = {"stage": "S1", "result": "ok", "duration_ms": 1500.0}
+    target = stage_events_path(settings, stamp="20261108")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+    srv = _Server(settings)
+    try:
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            urllib.request.urlopen(srv.base + "/metrics", timeout=5)
+        assert exc.value.code == 401
+
+        request = urllib.request.Request(srv.base + "/metrics", headers=srv.auth())
+        with urllib.request.urlopen(request, timeout=5) as response:
+            body = response.read().decode("utf-8")
+            assert response.headers.get("Content-Type", "").startswith("text/plain")
+        assert 'specflow_stage_runs_total{stage="S1",result="ok"} 1' in body
+        assert 'specflow_stage_duration_seconds_sum{stage="S1"} 1.500000' in body
+    finally:
+        srv.close()
+
+
+def test_gate_action_is_written_to_audit_chain(tmp_path):
+    """Web 上的审批动作必须进防篡改链（审计 P1：控制台绕过审计）。"""
+    import urllib.error
+
+    from specflow.enterprise.audit import AuditLog
+
+    settings = Settings.load(tmp_path, {"LLM_MODE": "mock", "SPECFLOW_ENTERPRISE": "1"})
+    srv = _Server(settings)
+    try:
+        request = urllib.request.Request(
+            srv.base + "/api/gate",
+            data=json.dumps({"name": "design", "action": "approve"}).encode("utf-8"),
+            headers=srv.auth({"Content-Type": "application/json", **CSRF}),
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(request, timeout=5)
+        except urllib.error.HTTPError:
+            pass  # 没有可批准的产物时会 400，但审计意图仍应落链
+    finally:
+        srv.close()
+
+    chain = AuditLog.from_settings(settings)
+    assert chain.enabled is True
+    actions = [event.get("action") for event in chain.iter_events()]
+    assert "web.gate" in actions
+    assert chain.verify()["ok"] is True

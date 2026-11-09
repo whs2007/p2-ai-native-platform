@@ -5,6 +5,7 @@ PRD/领域素材）、§6（`/project-init` 画像素材）与 AC-02/AC-03/AC-19
 
 约定：unit 层不写 fixture 本体；需要运行 fixture 测试时复制到 `tmp_path` 副本。
 """
+
 from __future__ import annotations
 
 import json

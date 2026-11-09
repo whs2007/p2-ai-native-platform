@@ -4,6 +4,7 @@
 - `register_file`：交付代码文件登记（task_id/stage/source/hash），供 PostToolUse 调用；
 - `rebuild_markdown`：重建 `index.md` 三节表格（阶段产物 / 交付代码 / 最近需求）。
 """
+
 from __future__ import annotations
 
 from datetime import datetime

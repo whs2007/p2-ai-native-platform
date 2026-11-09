@@ -15,6 +15,7 @@
 边界：hash-chain 只能**检测**篡改，不能阻止拥有写权限的人连锚点一起删。
 需要抗整体清除时应把锚点同步到 git note / 只读副本（见 `dr_drill.py`）。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,9 +23,9 @@ import json
 import os
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from specflow.errors import SpecflowError, UsageError
 from specflow.util import atomic_write_text, now_iso
@@ -85,9 +86,7 @@ class AuditLog:
 
     @classmethod
     def from_settings(cls, settings: Any) -> AuditLog:
-        enabled = bool(
-            getattr(settings, "enterprise", False) or getattr(settings, "audit_enabled", False)
-        )
+        enabled = bool(getattr(settings, "enterprise", False) or getattr(settings, "audit_enabled", False))
         spec_dir = Path(settings.spec_dir)
         return cls(spec_dir / "audit", enabled=enabled, anchor_path=spec_dir / "audit.anchor.json")
 
@@ -124,7 +123,7 @@ class AuditLog:
         return list(self.iter_events())
 
     def tail(self, count: int = 10) -> list[dict[str, Any]]:
-        return self.events()[-max(0, int(count)):]
+        return self.events()[-max(0, int(count)) :]
 
     # ------------------------------------------------------------------ #
     # 元数据 / 锚点
@@ -164,8 +163,7 @@ class AuditLog:
         atomic_write_text(
             self.anchor_path,
             json.dumps(
-                {"seq": seq, "hash": digest, "updated_at": now_iso(),
-                 "chain": str(self.chain_path)},
+                {"seq": seq, "hash": digest, "updated_at": now_iso(), "chain": str(self.chain_path)},
                 ensure_ascii=False,
                 indent=2,
             ),
@@ -245,37 +243,125 @@ class AuditLog:
                 raise AuditContention("审计链写入锁竞争超时（可能有并发写入），本次事件未记录")
             try:
                 head = self._read_head()
-                event: dict[str, Any] = {
-                    "seq": head["seq"] + 1,
-                    "ts": now_iso(),
-                    "actor": str(actor or "system"),
-                    "roles": sorted(str(item) for item in roles),
-                    "action": str(action),
-                    "resource": str(resource or ""),
-                    "outcome": str(outcome),
-                    "correlation_id": str(correlation_id or ""),
-                    "detail": dict(detail or {}),
-                    "prev_hash": head["hash"],
-                }
-                event["hash"] = _digest(event)
-                self.root.mkdir(parents=True, exist_ok=True)
-                shard = self._shard_path(self._shard_index(event["seq"]))
-                with shard.open("a", encoding="utf-8", newline="\n") as handle:
-                    handle.write(canonical_json(event) + "\n")
-                _harden(shard)
-                atomic_write_text(
-                    self.head_path,
-                    json.dumps(
-                        {"seq": event["seq"], "hash": event["hash"], "updated_at": event["ts"]},
-                        ensure_ascii=False,
-                        indent=2,
-                    ),
+                event = self._make_event(
+                    seq=int(head["seq"]) + 1,
+                    prev_hash=str(head["hash"]),
+                    action=action,
+                    outcome=outcome,
+                    actor=actor,
+                    roles=roles,
+                    resource=resource,
+                    detail=detail,
+                    correlation_id=correlation_id,
                 )
-                _harden(self.head_path)
-                self._write_anchor(event["seq"], event["hash"])
+                self._append_events([event])
+                self._commit_head(event)
                 return event
             finally:
                 self._release()
+
+    def emit_batch(self, records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """批量追加：一次加锁、一次 head/锚点落盘，摊薄固定开销。
+
+        **一致性语义与逐条 `emit` 完全相同**：每条事件仍带自增 `seq` 与链式
+        `prev_hash`，`verify()` 无法区分是单条还是批量写入。区别只在文件系统
+        元操作次数（实测单条 ≈145ms、批量 50 条 ≈4ms/条，见 benchmarks/）。
+        """
+        if not self.enabled or not records:
+            return []
+        with self._mutex:
+            if not self._acquire():
+                raise AuditContention("审计链写入锁竞争超时（可能有并发写入），本次批量事件未记录")
+            try:
+                head = self._read_head()
+                seq = int(head["seq"])
+                prev = str(head["hash"])
+                events: list[dict[str, Any]] = []
+                for record in records:
+                    seq += 1
+                    event = self._make_event(
+                        seq=seq,
+                        prev_hash=prev,
+                        action=str(record.get("action") or ""),
+                        outcome=str(record.get("outcome") or "ok"),
+                        actor=str(record.get("actor") or ""),
+                        roles=record.get("roles") or (),
+                        resource=str(record.get("resource") or ""),
+                        detail=record.get("detail") or {},
+                        correlation_id=str(record.get("correlation_id") or ""),
+                    )
+                    events.append(event)
+                    prev = str(event["hash"])
+                self._append_events(events)
+                self._commit_head(events[-1])
+                return events
+            finally:
+                self._release()
+
+    def _make_event(
+        self,
+        *,
+        seq: int,
+        prev_hash: str,
+        action: str,
+        outcome: str,
+        actor: str,
+        roles: Any,
+        resource: str,
+        detail: Mapping[str, Any] | None,
+        correlation_id: str,
+    ) -> dict[str, Any]:
+        """构造一条事件并计算链式 hash（emit 与 emit_batch 共用，保证唯一实现）。"""
+        event: dict[str, Any] = {
+            "seq": seq,
+            "ts": now_iso(),
+            "actor": str(actor or "system"),
+            "roles": sorted(str(item) for item in roles),
+            "action": str(action),
+            "resource": str(resource or ""),
+            "outcome": str(outcome),
+            "correlation_id": str(correlation_id or ""),
+            "detail": dict(detail or {}),
+            "prev_hash": prev_hash,
+        }
+        event["hash"] = _digest(event)
+        return event
+
+    def _append_events(self, events: Sequence[Mapping[str, Any]]) -> None:
+        """按分片追加写入；同一分片只开一次文件句柄。"""
+        self.root.mkdir(parents=True, exist_ok=True)
+        touched: list[Path] = []
+        handle: IO[str] | None = None
+        current: Path | None = None
+        try:
+            for event in events:
+                shard = self._shard_path(self._shard_index(int(event["seq"])))
+                if shard != current or handle is None:
+                    if handle is not None:
+                        handle.close()
+                        handle = None
+                    handle = shard.open("a", encoding="utf-8", newline="\n")
+                    current = shard
+                    touched.append(shard)
+                handle.write(canonical_json(dict(event)) + "\n")
+        finally:
+            if handle is not None:
+                handle.close()
+        for path in touched:
+            _harden(path)
+
+    def _commit_head(self, last: Mapping[str, Any]) -> None:
+        """把 head 与外部锚点推进到最后一条事件。"""
+        atomic_write_text(
+            self.head_path,
+            json.dumps(
+                {"seq": last["seq"], "hash": last["hash"], "updated_at": last["ts"]},
+                ensure_ascii=False,
+                indent=2,
+            ),
+        )
+        _harden(self.head_path)
+        self._write_anchor(int(last["seq"]), str(last["hash"]))
 
     # ------------------------------------------------------------------ #
     # 校验
@@ -396,8 +482,11 @@ class AuditLog:
         atomic_write_text(
             self.meta_path,
             json.dumps(
-                {"base_seq": int(last_event["seq"]), "base_hash": str(last_event["hash"]),
-                 "rotated_at": now_iso()},
+                {
+                    "base_seq": int(last_event["seq"]),
+                    "base_hash": str(last_event["hash"]),
+                    "rotated_at": now_iso(),
+                },
                 ensure_ascii=False,
                 indent=2,
             ),

@@ -7,6 +7,7 @@
 - 每次 `save` 默认版本 +1，旧内容先备份到 `.spec/backup/<stem>.v<old>.md`；
   `id`/`created_at` 首次生成后保留，`updated_at` 每次刷新，`toc` 未给出时自动生成。
 """
+
 from __future__ import annotations
 
 import builtins
@@ -222,9 +223,7 @@ class ArtifactStore:
 
         new_status = status or (old.status if old else None) or str(merged.get("status") or "") or "draft"
         if new_status not in ARTIFACT_STATUSES:
-            raise ArtifactError(
-                f"非法的产物状态：{new_status!r}（可选：{'/'.join(ARTIFACT_STATUSES)}）"
-            )
+            raise ArtifactError(f"非法的产物状态：{new_status!r}（可选：{'/'.join(ARTIFACT_STATUSES)}）")
         new_stage = stage or str(old_meta.get("stage") or "") or str(merged.get("stage") or "")
 
         if old is not None and bump_version:
@@ -270,9 +269,7 @@ class ArtifactStore:
         `meta_overrides` 用于审批场景写入 `approved_by` 等溯源字段。
         """
         if status not in ARTIFACT_STATUSES:
-            raise ArtifactError(
-                f"非法的产物状态：{status!r}（可选：{'/'.join(ARTIFACT_STATUSES)}）"
-            )
+            raise ArtifactError(f"非法的产物状态：{status!r}（可选：{'/'.join(ARTIFACT_STATUSES)}）")
         artifact = self.load(name)
         meta = dict(artifact.meta)
         if meta_overrides:

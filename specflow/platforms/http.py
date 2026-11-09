@@ -17,6 +17,7 @@
 鉴权：`Authorization: Bearer <PLATFORM_TOKEN>`。
 网络：仅标准库 `urllib`，超时 `PLATFORM_TIMEOUT_S`；5xx/连接错误重试 1 次，4xx 立即失败。
 """
+
 from __future__ import annotations
 
 import json
@@ -50,7 +51,11 @@ class HttpPlatform:
         if not self.token:
             raise PlatformError("PLATFORM_MODE=live 但未配置 PLATFORM_TOKEN")
         url = ensure_http_url(f"{self.base_url}{path}", source="PLATFORM_BASE_URL")
-        data = json.dumps(dict(payload or {}), ensure_ascii=False).encode("utf-8") if payload is not None else None
+        data = (
+            json.dumps(dict(payload or {}), ensure_ascii=False).encode("utf-8")
+            if payload is not None
+            else None
+        )
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
@@ -105,7 +110,11 @@ class HttpPlatform:
                 # url 已由 ensure_http_url 校验协议；bandit 无法静态推断，故标 nosec
                 with urllib.request.urlopen(request, timeout=self.timeout_s) as response:  # nosec B310
                     content = response.read()
-                    content_type = (response.headers.get("Content-Type") or "application/octet-stream").split(";", 1)[0].strip()
+                    content_type = (
+                        (response.headers.get("Content-Type") or "application/octet-stream")
+                        .split(";", 1)[0]
+                        .strip()
+                    )
                     disposition = response.headers.get("Content-Disposition") or ""
             except urllib.error.HTTPError as exc:
                 detail = exc.read().decode("utf-8", "replace")[:300]

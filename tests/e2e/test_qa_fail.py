@@ -2,6 +2,7 @@
 
 与 test_flow.py 共享同一条离线链路，但只跑到 QA，验证"失败不能带病归档"。
 """
+
 from __future__ import annotations
 
 from pathlib import Path

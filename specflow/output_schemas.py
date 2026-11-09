@@ -3,6 +3,7 @@
 约定：所有 LLM 阶段的返回都必须是这里的 schema 描述的对象；runner 校验后才渲染 Markdown，
 mock_data 也必须满足同一 schema（测试会双向校验）。
 """
+
 from __future__ import annotations
 
 from typing import Any

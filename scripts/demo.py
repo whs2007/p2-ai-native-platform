@@ -10,6 +10,7 @@
 
 演示仓库默认在 <项目根>/.demo/visit-import（不污染 fixtures/demo-repo）。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -45,8 +46,9 @@ def build_env(mode: str, owner: str, platform: str = "mock", enterprise: bool = 
     return env
 
 
-def run(workdir: Path, env: dict[str, str], argv: list[str], *, timeout: int = 900,
-        expect: int = 0) -> subprocess.CompletedProcess[str]:
+def run(
+    workdir: Path, env: dict[str, str], argv: list[str], *, timeout: int = 900, expect: int = 0
+) -> subprocess.CompletedProcess[str]:
     proc = subprocess.run(
         [sys.executable, "-m", "specflow", *argv],
         cwd=str(workdir),
@@ -122,8 +124,7 @@ def hook_deny_demo(workdir: Path, env: dict[str, str], command: str) -> bool:
     return decision == "deny"
 
 
-def print_step(index: int, title: str, proc: subprocess.CompletedProcess[str],
-               elapsed: float) -> None:
+def print_step(index: int, title: str, proc: subprocess.CompletedProcess[str], elapsed: float) -> None:
     print(f"\n[{index:02d}] {title}  ({elapsed:.2f}s)")
     for line in (proc.stdout or "").strip().splitlines():
         print(f"    {line}")
@@ -137,10 +138,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--workdir", default=str(DEFAULT_WORKDIR))
     parser.add_argument("--reset", action="store_true", help="重建演示仓库")
     parser.add_argument("--owner", default="lin.xu")
-    parser.add_argument("--platform", choices=("mock", "live", "local"), default="mock",
-                        help="平台后端：mock=查表 / live=HTTP 网关 / local=本地真实执行（真跑 CI + 真发 staging RPC）")
-    parser.add_argument("--enterprise", action="store_true",
-                        help="开启企业级配置档：RBAC / 防篡改审计 / 重试熔断幂等 / CI 作业状态机")
+    parser.add_argument(
+        "--platform",
+        choices=("mock", "live", "local"),
+        default="mock",
+        help="平台后端：mock=查表 / live=HTTP 网关 / local=本地真实执行（真跑 CI + 真发 staging RPC）",
+    )
+    parser.add_argument(
+        "--enterprise",
+        action="store_true",
+        help="开启企业级配置档：RBAC / 防篡改审计 / 重试熔断幂等 / CI 作业状态机",
+    )
     parser.add_argument("--skip-tdd", action="store_true", help="跳过 /add 与后续 QA（只演示到任务拆解）")
     parser.add_argument("--fixture", default=None, help="pipeline-fail / rpc-error，用于 QA 失败分支")
     args = parser.parse_args(argv)
@@ -160,7 +168,9 @@ def main(argv: list[str] | None = None) -> int:
         print("或改用离线演示：python scripts/demo.py --mode mock --reset")
         return 2
     print(f"演示仓库：{workdir}")
-    print(f"LLM 模式：{mode} ｜ 平台：{args.platform} ｜ 操作人：{args.owner} ｜ 企业级：{'开' if args.enterprise else '关'}")
+    print(
+        f"LLM 模式：{mode} ｜ 平台：{args.platform} ｜ 操作人：{args.owner} ｜ 企业级：{'开' if args.enterprise else '关'}"
+    )
     print("=" * 72)
 
     steps: list[tuple[str, list[str], bool, int | None]] = [
@@ -171,7 +181,12 @@ def main(argv: list[str] | None = None) -> int:
         ("（演示门控）越级执行 /plan-task", ["run", "/plan-task"], True, 2),
         ("S2 综合探索", ["run", "/explore"], False, 0),
         ("S3 技术方案", ["run", "/tech-design"], False, 0),
-        ("人工门控：批准 design", ["gate", "approve", "design", "--as", args.owner, "--note", "选型可接受"], False, 0),
+        (
+            "人工门控：批准 design",
+            ["gate", "approve", "design", "--as", args.owner, "--note", "选型可接受"],
+            False,
+            0,
+        ),
         ("S4 任务拆解", ["run", "/plan-task"], False, 0),
     ]
     if not args.skip_tdd:
@@ -179,7 +194,12 @@ def main(argv: list[str] | None = None) -> int:
             steps.extend(
                 [
                     ("S5 TDD 四角色循环", ["run", "/add", "--task", "T1"], False, 0),
-                    (f"（失败分支）QA {args.fixture}", ["run", "/qa-validate", "--fixture", args.fixture], False, 0),
+                    (
+                        f"（失败分支）QA {args.fixture}",
+                        ["run", "/qa-validate", "--fixture", args.fixture],
+                        False,
+                        0,
+                    ),
                     ("（失败分支）尝试 /archive —— 应被门控阻断", ["run", "/archive"], True, 2),
                 ]
             )
@@ -189,7 +209,12 @@ def main(argv: list[str] | None = None) -> int:
                     ("S5 TDD 四角色循环", ["run", "/add", "--task", "T1"], False, 0),
                     ("S6 QA 三段证据", ["run", "/qa-validate"], False, 0),
                     ("S7 归档 + 候选规则", ["run", "/archive"], False, 0),
-                    ("人工门控：回灌 AGENTS.md", ["gate", "approve", "agents-md", "--as", args.owner, "--note", "规则可接受"], False, 0),
+                    (
+                        "人工门控：回灌 AGENTS.md",
+                        ["gate", "approve", "agents-md", "--as", args.owner, "--note", "规则可接受"],
+                        False,
+                        0,
+                    ),
                 ]
             )
     steps.extend(
@@ -251,7 +276,11 @@ def main(argv: list[str] | None = None) -> int:
         print("企业级工程证据（生产级属性，非企业内网接入）")
         ent = workdir / ".spec" / "enterprise"
         chain = workdir / ".spec" / "audit" / "chain.jsonl"
-        events = [json.loads(line) for line in chain.read_text(encoding="utf-8").splitlines() if line.strip()] if chain.is_file() else []
+        events = (
+            [json.loads(line) for line in chain.read_text(encoding="utf-8").splitlines() if line.strip()]
+            if chain.is_file()
+            else []
+        )
         print(f"  审计链：{len(events)} 条事件 @ {chain}")
         actions: dict[str, int] = {}
         for event in events:
@@ -265,7 +294,9 @@ def main(argv: list[str] | None = None) -> int:
         registry = ent / "tokens.json"
         if registry.is_file():
             data = json.loads(registry.read_text(encoding="utf-8"))
-            print(f"  身份域：{len(data.get('keys', {}))} 把密钥，active={data.get('active_kid')}，撤销 {len(data.get('revoked', {}))} 个 jti")
+            print(
+                f"  身份域：{len(data.get('keys', {}))} 把密钥，active={data.get('active_kid')}，撤销 {len(data.get('revoked', {}))} 个 jti"
+            )
         print(f"  幂等记录：{ent / 'idempotency.json'}")
         print(f"  组织库：{workdir / '.spec' / 'org'}")
     if not ok:

@@ -4,6 +4,7 @@
 - `agents-md`：把 archive-record 的候选规则回灌进 AGENTS.md（人工批准才生效）；
 - 其它产物名（tdd-report.md / qa-report.md 等）走通用批准/打回，便于评审留痕。
 """
+
 from __future__ import annotations
 
 import re
@@ -91,8 +92,12 @@ def gate_action(
             artifact_name, "approved", owner=by, meta_overrides={"approved_by": str(by)}
         )
         state.record_artifact(
-            artifact.name, artifact.version, artifact.hash, artifact.status,
-            artifact.meta.get("stage"), approved_by=str(by),
+            artifact.name,
+            artifact.version,
+            artifact.hash,
+            artifact.status,
+            artifact.meta.get("stage"),
+            approved_by=str(by),
         )
         state.record_gate(gate_key, "approved", by=by, note=note)
         state_store.save(state)
@@ -102,12 +107,14 @@ def gate_action(
         }
 
     if action == "reject":
-        artifact = store.set_status(
-            artifact_name, "draft", owner=by, meta_overrides={"approved_by": ""}
-        )
+        artifact = store.set_status(artifact_name, "draft", owner=by, meta_overrides={"approved_by": ""})
         state.record_artifact(
-            artifact.name, artifact.version, artifact.hash, artifact.status,
-            artifact.meta.get("stage"), approved_by="",
+            artifact.name,
+            artifact.version,
+            artifact.hash,
+            artifact.status,
+            artifact.meta.get("stage"),
+            approved_by="",
         )
         state.record_gate(gate_key, "rejected", by=by, note=note)
         state_store.save(state)
@@ -126,8 +133,12 @@ def gate_action(
             owner=by,
         )
         state.record_artifact(
-            revised.name, revised.version, revised.hash, revised.status,
-            revised.meta.get("stage"), approved_by="",
+            revised.name,
+            revised.version,
+            revised.hash,
+            revised.status,
+            revised.meta.get("stage"),
+            approved_by="",
         )
         state.record_gate(gate_key, "pending", by=by, note=note)
         state_store.save(state)
@@ -136,12 +147,14 @@ def gate_action(
             f"需要重新 gate approve {gate_key}"
         }
 
-    artifact = store.set_status(
-        artifact_name, "superseded", owner=by, meta_overrides={"approved_by": ""}
-    )
+    artifact = store.set_status(artifact_name, "superseded", owner=by, meta_overrides={"approved_by": ""})
     state.record_artifact(
-        artifact.name, artifact.version, artifact.hash, artifact.status,
-        artifact.meta.get("stage"), approved_by="",
+        artifact.name,
+        artifact.version,
+        artifact.hash,
+        artifact.status,
+        artifact.meta.get("stage"),
+        approved_by="",
     )
     state.record_gate(gate_key, "superseded", by=by, note=note)
     state_store.save(state)
@@ -229,8 +242,11 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
         summary = (
             f"[specflow] 回灌完成：AGENTS.md → {result.get('version')}，新增 {added}"
             + (f"，跳过重复 {skipped} 条" if skipped else "")
-            + (f"；组织库 +{len(org_result['published'])} 条（累计 {org_result['total_rules']}）"
-               if org_result.get("enabled", True) else "；组织库未启用（SPECFLOW_ORG_ENABLED=1 开启）")
+            + (
+                f"；组织库 +{len(org_result['published'])} 条（累计 {org_result['total_rules']}）"
+                if org_result.get("enabled", True)
+                else "；组织库未启用（SPECFLOW_ORG_ENABLED=1 开启）"
+            )
         )
     else:
         summary = "[specflow] 没有候选规则，AGENTS.md 未变更"

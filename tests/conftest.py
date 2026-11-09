@@ -3,6 +3,7 @@
 约定（docs/07 §8）：测试统一在「fixtures/demo-repo 的副本」里跑，
 不修改 fixture 本体；LLM 一律 mock，保证确定性与离线。
 """
+
 from __future__ import annotations
 
 import json
@@ -90,8 +91,9 @@ def hook_env(repo: Path, extra: Mapping[str, Any] | None = None) -> dict[str, st
     return env
 
 
-def run_hook(event: str, payload: Mapping[str, Any], repo: Path, *,
-             extra_env: Mapping[str, Any] | None = None) -> subprocess.CompletedProcess[str]:
+def run_hook(
+    event: str, payload: Mapping[str, Any], repo: Path, *, extra_env: Mapping[str, Any] | None = None
+) -> subprocess.CompletedProcess[str]:
     """以真实子进程执行 `python -m specflow hook <Event>`，喂 stdin JSON。"""
     return subprocess.run(
         [sys.executable, "-m", "specflow", "hook", event],
@@ -106,8 +108,9 @@ def run_hook(event: str, payload: Mapping[str, Any], repo: Path, *,
     )
 
 
-def run_cli(repo: Path, *argv: str, extra_env: Mapping[str, Any] | None = None
-            ) -> subprocess.CompletedProcess[str]:
+def run_cli(
+    repo: Path, *argv: str, extra_env: Mapping[str, Any] | None = None
+) -> subprocess.CompletedProcess[str]:
     """以真实子进程执行 `python -m specflow ...`（验收用）。"""
     return subprocess.run(
         [sys.executable, "-m", "specflow", *argv],
@@ -175,6 +178,30 @@ def hook_runner(inited_repo: Path) -> Callable[..., subprocess.CompletedProcess[
         payload.setdefault("session_id", "ses_test")
         payload.setdefault("hook_event_name", event)
         return run_hook(event, payload, inited_repo, extra_env=extra_env)
+
+    return _run
+
+
+@pytest.fixture()
+def hook_raw(inited_repo: Path) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """以原始字符串喂 stdin，用于注入协议级异常（坏 JSON / 空输入）。
+
+    `hook_runner` 会把 payload 序列化成合法 JSON，无法触发 HookInput.from_stdin()
+    的异常分支；异常降级矩阵需要绕过它。
+    """
+
+    def _run(event: str, raw: str, *, extra_env=None):
+        return subprocess.run(
+            [sys.executable, "-m", "specflow", "hook", event],
+            input=raw,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            cwd=str(inited_repo),
+            env=hook_env(inited_repo, extra_env),
+            timeout=60,
+        )
 
     return _run
 

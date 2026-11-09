@@ -3,6 +3,7 @@
 用 ContextVar 而不是全局对象，让同一个进程里的 CLI、hook 子进程、Web 请求
 各自持有独立身份；异步/线程场景下也不会串号。
 """
+
 from __future__ import annotations
 
 import contextvars

@@ -9,6 +9,7 @@
 本包只依赖 `config/errors/util`；对 `artifacts/` 与 `engine/` 使用函数内延迟导入，
 保证 hook 进程冷启动快、且不因上层模块缺失而 import 失败（07 §1 依赖方向）。
 """
+
 from __future__ import annotations
 
 from specflow.hooks.protocol import (

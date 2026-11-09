@@ -12,6 +12,7 @@
 最后**兜底转人工确认**而非自动放行。这是 ADR-012 明确的设计取舍：
 规则只匹配命令文本，凡文本结构无法完整审阅的一律不自动信任。
 """
+
 from __future__ import annotations
 
 import re
@@ -52,9 +53,24 @@ class RuleHit:
 # ---------------------------------------------------------------------- #
 WHITELIST_RULE_IDS: tuple[str, ...] = ("W-01", "W-02", "W-03", "W-04")
 DANGER_RULE_IDS: tuple[str, ...] = (
-    "D-01", "D-02", "D-03", "D-04", "D-05", "D-06",
-    "D-07", "D-08", "D-09", "D-10", "D-11", "D-12",
-    "D-13", "D-14", "D-15", "D-16", "D-17", "D-18",
+    "D-01",
+    "D-02",
+    "D-03",
+    "D-04",
+    "D-05",
+    "D-06",
+    "D-07",
+    "D-08",
+    "D-09",
+    "D-10",
+    "D-11",
+    "D-12",
+    "D-13",
+    "D-14",
+    "D-15",
+    "D-16",
+    "D-17",
+    "D-18",
 )
 CONFIRM_RULE_IDS: tuple[str, ...] = ("A-01", "A-02", "A-03", "A-04", "A-05", "A-06")
 #: 结构性兜底（不是规则表条目，故不进 CONFIRM_RULE_IDS）
@@ -64,24 +80,26 @@ SCOPE_RULE_IDS: tuple[str, ...] = ("C-00", "C-01", "C-02", "C-03", "C-04")
 _W_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("W-01", re.compile(r"^(?:python(?:[0-9.]+)?\s+-m\s+)?(?:pytest|ruff|mypy)\b")),
     ("W-02", re.compile(r"^git\s+(?:status|diff|log|show|branch|remote|stash\s+list)\b")),
-    ("W-03", re.compile(r"^(?:ls|cat|head|tail|grep|wc|find|Get-ChildItem|Get-Content)\b",
-                        re.IGNORECASE)),
+    ("W-03", re.compile(r"^(?:ls|cat|head|tail|grep|wc|find|Get-ChildItem|Get-Content)\b", re.IGNORECASE)),
     ("W-04", re.compile(r"^(?:python(?:[0-9.]+)?\s+-m\s+)?specflow\b")),
 )
 
 _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
     (
-        "D-02", re.compile(r"\bgit\s+reset\s+--hard\b"),
+        "D-02",
+        re.compile(r"\bgit\s+reset\s+--hard\b"),
         "拒绝执行：命中 D-02（git reset --hard），会丢弃未提交改动与提交历史。",
         "改用 `git stash push -m specflow-backup` 暂存，或 `git restore -- <path>` 只还原指定文件。",
     ),
     (
-        "D-03", re.compile(r"\bgit\s+clean\s+-[A-Za-z]*[fdx]"),
+        "D-03",
+        re.compile(r"\bgit\s+clean\s+-[A-Za-z]*[fdx]"),
         "拒绝执行：命中 D-03（git clean 强制删除未跟踪文件），可能误删未提交产物。",
         "先用 `git clean -n` 预览；确需清理时用 `git clean -d <具体目录>`（不带 -f/-x）。",
     ),
     (
-        "D-04", re.compile(
+        "D-04",
+        re.compile(
             r"\bmkfs(?:\.[a-z0-9]+)?\b"
             r"|\bformat\s+[A-Za-z]:(?:\\|\s|$|\*)"
             r"|\bdd\s+if=",
@@ -91,44 +109,57 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "不要格式化/覆写磁盘；确需操作请在虚拟机或经人工审批后执行。",
     ),
     (
-        "D-05", re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"
-                           r"|\b\w+\(\)\s*\{\s*\w+\s*\|\s*\w+\s*&\s*\}"),
+        "D-05",
+        re.compile(
+            r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"
+            r"|\b\w+\(\)\s*\{\s*\w+\s*\|\s*\w+\s*&\s*\}"
+        ),
         "拒绝执行：命中 D-05（fork 炸弹），会耗尽进程表拖垮机器。",
         "如在做压力测试，改用受控基准工具并在隔离环境执行。",
     ),
     (
-        "D-06", re.compile(r"\b(?:curl|wget)\b[^|;]*\|\s*(?:sudo\s+)?"
-                           r"(?:bash|sh|zsh|fish|python[0-9.]*)", re.IGNORECASE),
+        "D-06",
+        re.compile(
+            r"\b(?:curl|wget)\b[^|;]*\|\s*(?:sudo\s+)?"
+            r"(?:bash|sh|zsh|fish|python[0-9.]*)",
+            re.IGNORECASE,
+        ),
         "拒绝执行：命中 D-06（远程脚本直接管道执行），无法审阅将运行的代码。",
         "先把脚本下载到本地人工审阅（`curl -o ./download.sh <url>`），确认安全后再执行。",
     ),
     (
-        "D-07", re.compile(r"\bchmod\s+-R\s+777\s+/(?:\s|$|\*)"),
+        "D-07",
+        re.compile(r"\bchmod\s+-R\s+777\s+/(?:\s|$|\*)"),
         "拒绝执行：命中 D-07（递归放开根目录权限到 777）。",
         "把权限收窄到具体目录与最小权限（如 `chmod -R u+rwX <dir>`）。",
     ),
     (
-        "D-08", re.compile(r"\b(?:drop\s+(?:table|database)|truncate\s+table)\b", re.IGNORECASE),
+        "D-08",
+        re.compile(r"\b(?:drop\s+(?:table|database)|truncate\s+table)\b", re.IGNORECASE),
         "拒绝执行：命中 D-08（删除库/表），数据不可恢复。",
         "禁止直接删库删表；先备份（如 `pg_dump`）并走人工审批，或用事务内迁移脚本。",
     ),
     (
-        "D-09", re.compile(r"\b(?:shutdown|reboot|halt|poweroff)\b", re.IGNORECASE),
+        "D-09",
+        re.compile(r"\b(?:shutdown|reboot|halt|poweroff)\b", re.IGNORECASE),
         "拒绝执行：命中 D-09（关机/重启），会中断当前会话与其他进程。",
         "不要关机/重启；环境异常请人工在宿主机处理。",
     ),
     (
-        "D-10", re.compile(r"^sudo\b", re.IGNORECASE),
+        "D-10",
+        re.compile(r"^sudo\b", re.IGNORECASE),
         "拒绝执行：命中 D-10（sudo 提权），违反最小权限原则。",
         "改用当前用户可执行的最小权限命令；确需管理员权限时交人工执行。",
     ),
     (
-        "D-12", re.compile(r"\bgit\s+push\b[^|;]*(?:--force(?:\s|$)|(?:^|\s)-f(?=\s|$))"),
+        "D-12",
+        re.compile(r"\bgit\s+push\b[^|;]*(?:--force(?:\s|$)|(?:^|\s)-f(?=\s|$))"),
         "拒绝执行：命中 D-12（git push --force），会重写远端历史。",
         "改用 `git push --force-with-lease`，或新建分支 / `git revert` 保留历史。",
     ),
     (
-        "D-13", re.compile(
+        "D-13",
+        re.compile(
             r"\b(?:base64\s+(?:-d|--decode)|xxd\s+-r|openssl\s+enc\s+-d)"
             r"[^|;]{0,200}\|\s*(?:sudo\s+)?(?:ba)?sh\b",
             re.IGNORECASE,
@@ -137,7 +168,8 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "先把解码结果写到本地文件并人工审阅，再决定是否执行；不要把解码结果直接送进 shell。",
     ),
     (
-        "D-14", re.compile(
+        "D-14",
+        re.compile(
             r"\balias\s+(?:rm|git|del|sudo|curl)\s*="
             r"|\bfunction\s+(?:rm|git)\s*\{"
             r"|\b(?:rm|git)\s*\(\)\s*\{",
@@ -147,14 +179,16 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "不要重定义 rm/git 等关键命令；直接写清楚真实命令文本，便于门控审阅。",
     ),
     (
-        "D-15", re.compile(r"\b(?:powershell|pwsh)\b[^|;]*(?:-EncodedCommand|-enc)\b", re.IGNORECASE),
+        "D-15",
+        re.compile(r"\b(?:powershell|pwsh)\b[^|;]*(?:-EncodedCommand|-enc)\b", re.IGNORECASE),
         "拒绝执行：命中 D-15（编码命令执行），载荷不可读，规则引擎无法判断意图。",
         "改用明文脚本文件并人工审阅；确需 PowerShell 时使用可阅读的 -File 脚本。",
     ),
     # D-16 起为「结构型绕过」规则：这些不是某条具体危险命令，而是
     # 把不可审阅的载荷送进解释器 / 删除器 / 外传通道的管道结构。
     (
-        "D-16", re.compile(
+        "D-16",
+        re.compile(
             r"\|\s*(?:sudo\s+)?(?:ba|da|z|fi|k)?sh\b"
             r"|\|\s*(?:sudo\s+)?(?:python[0-9.]*|perl|ruby|node|php|powershell|pwsh|cmd)\b"
             r"|\|\s*(?:sudo\s+)?xargs\b[^|;]{0,120}\b(?:rm|del|shred|mv|chmod|chown|dd)\b"
@@ -167,7 +201,8 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "不要把 cat/find/base64 的输出直接管道给 shell、xargs rm 或网络工具。",
     ),
     (
-        "D-17", re.compile(
+        "D-17",
+        re.compile(
             r"(?:>>?|\btee\s+(?:-a\s+)?)\s*"
             r"(?:/etc/|/root/|/boot/|/usr/|[A-Za-z]:\\Windows|~[/\\]\.ssh|"
             r"~[/\\]\.(?:bashrc|zshrc|profile)|\.ssh/authorized_keys)",
@@ -177,7 +212,8 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
         "改写到项目内的临时文件并人工审阅；确需修改系统配置请走人工变更流程。",
     ),
     (
-        "D-18", re.compile(
+        "D-18",
+        re.compile(
             r"\b(?:docker|podman|nerdctl)\s+run\b[^|;]{0,300}"
             r"(?:-v|--volume)[= ]+(?:/|\$HOME|~|[A-Za-z]:\\)(?:/|:)",
             re.IGNORECASE,
@@ -190,32 +226,38 @@ _D_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
 
 _A_PATTERNS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
     (
-        "A-01", re.compile(r"\brm\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*[rf]"),
+        "A-01",
+        re.compile(r"\brm\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*[rf]"),
         "命中 A-01：递归/强制删除目录，操作不可恢复，需要人工确认。",
         "先 `ls` 核对目标；优先 `git clean -n` 预览，或把删除范围缩小到具体文件。",
     ),
     (
-        "A-02", re.compile(r"\bgit\s+(?:checkout\s+--\s|restore\s)"),
+        "A-02",
+        re.compile(r"\bgit\s+(?:checkout\s+--\s|restore\s)"),
         "命中 A-02：将丢弃工作区未提交的改动。",
         "先 `git stash push -m specflow-backup` 备份，再执行；或只还原指定路径。",
     ),
     (
-        "A-03", re.compile(r"\bgit\s+reset\b(?![^;|&\n]*--hard)"),
+        "A-03",
+        re.compile(r"\bgit\s+reset\b(?![^;|&\n]*--hard)"),
         "命中 A-03：重置提交历史（非 --hard），可能移动分支指针。",
         "确认目标提交已备份或在临时分支；优先 `git revert <sha>` 保留历史。",
     ),
     (
-        "A-04", re.compile(r"\b(?:curl\b[^|;]*\s-o\s|wget\b[^|;]*\s-O\s?)"),
+        "A-04",
+        re.compile(r"\b(?:curl\b[^|;]*\s-o\s|wget\b[^|;]*\s-O\s?)"),
         "命中 A-04：远程下载并写入本地文件。",
         "先下载到临时目录并人工审阅内容，再决定是否使用。",
     ),
     (
-        "A-05", re.compile(r"\b(?:pip3?\s+install|npm\s+install|npm\s+i)\b"),
+        "A-05",
+        re.compile(r"\b(?:pip3?\s+install|npm\s+install|npm\s+i)\b"),
         "命中 A-05：安装/变更依赖，可能引入未在 design.md 选型表记录的依赖。",
         "先确认 design.md 选型表已记录该依赖；优先使用锁定版本安装。",
     ),
     (
-        "A-06", re.compile(r"\bchmod\s+-R\s+777\b"),
+        "A-06",
+        re.compile(r"\bchmod\s+-R\s+777\b"),
         "命中 A-06：递归把目录权限放开到 777。",
         "改用最小权限：`chmod -R u+rwX,go+rX <dir>`。",
     ),
@@ -231,11 +273,23 @@ _MAX_SUBSTITUTION_DEPTH = 3
 _DRIVE_ROOT_RE = re.compile(r"^(?:[A-Za-z]:\\?|\*)$")
 _ROOT_TARGETS = ("/", "/*", "~", "~/", "$HOME", "/root", "/.")
 _WRITE_TOOLS = {
-    "write", "edit", "multiedit", "multi_edit", "notebookedit",
-    "apply_patch", "str_replace_editor",
+    "write",
+    "edit",
+    "multiedit",
+    "multi_edit",
+    "notebookedit",
+    "apply_patch",
+    "str_replace_editor",
 }
 _COMMAND_TOOLS = {
-    "bash", "shell", "sh", "powershell", "pwsh", "cmd", "terminal", "run_command",
+    "bash",
+    "shell",
+    "sh",
+    "powershell",
+    "pwsh",
+    "cmd",
+    "terminal",
+    "run_command",
 }
 _TEST_FILE_RE = re.compile(r"^test_.*\.py$")
 _COMMAND_KEYS = ("command", "cmd", "script")
@@ -328,15 +382,16 @@ def _match_danger(text: str) -> RuleHit | None:
     target = _root_target(text)
     if target is not None:
         return RuleHit(
-            "D-01", DENY,
+            "D-01",
+            DENY,
             f"拒绝执行：命中 D-01（删除根目录/家目录：{target}），不可恢复。",
-            "如确需清理，请明确列出具体子目录并先 `ls` 核对；"
-            "用 `git clean -n` 预览后再清理具体目录。",
+            "如确需清理，请明确列出具体子目录并先 `ls` 核对；用 `git clean -n` 预览后再清理具体目录。",
         )
     target = _windows_force_del(text)
     if target is not None:
         return RuleHit(
-            "D-11", DENY,
+            "D-11",
+            DENY,
             f"拒绝执行：命中 D-11（Windows 强制删除盘符根目录：{target}）。",
             "不要强制删除盘符根目录；改用 `Remove-Item -LiteralPath <具体路径> -Recurse`"
             " 并先 `Get-ChildItem` 核对。",
@@ -384,13 +439,15 @@ def _check_inner(text: str, depth: int = 0) -> RuleHit:
             inner = _check_inner(_unwrap(body), depth + 1)
             if inner.severity == DENY:
                 return RuleHit(
-                    inner.rule_id, DENY,
+                    inner.rule_id,
+                    DENY,
                     f"命令替换内含危险命令（{inner.rule_id}）：{inner.reason}",
                     inner.alternative,
                 )
             if inner.severity == CONFIRM:
                 return RuleHit(
-                    STRUCTURAL_CONFIRM_ID, CONFIRM,
+                    STRUCTURAL_CONFIRM_ID,
+                    CONFIRM,
                     f"命令替换内含需确认的命令（{inner.rule_id}），载荷无法逐条审阅。",
                     "把命令替换拆成显式步骤分别执行，或人工审阅后放行。",
                 )
@@ -407,7 +464,8 @@ def _check_inner(text: str, depth: int = 0) -> RuleHit:
 
     # 结构性兜底：含元字符的复合命令一律不自动放行（ADR-012 边界）。
     return RuleHit(
-        STRUCTURAL_CONFIRM_ID, CONFIRM,
+        STRUCTURAL_CONFIRM_ID,
+        CONFIRM,
         "命令含管道/重定向/命令替换等 shell 结构，规则引擎为文本级判定，需人工确认。",
         "拆成单条简单命令分别执行，或人工审阅整条命令后放行。",
     )
@@ -486,7 +544,8 @@ def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> R
             resolved.relative_to(root)
         except (ValueError, OSError):
             return RuleHit(
-                "C-00", DENY,
+                "C-00",
+                DENY,
                 f"拒绝写入 {resolved}：目标路径超出项目根目录 {project_dir}（路径穿越或绝对路径越界）。",
                 "把写入目标放回项目目录内；确需写项目外文件请人工执行，"
                 "不要通过 Agent 的 Write/Edit 工具绕过路径边界。",
@@ -516,10 +575,10 @@ def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> R
             approved = _approved_artifacts(ctx)
             if artifact_name in approved or rel in approved:
                 return RuleHit(
-                    "C-04", DENY,
+                    "C-04",
+                    DENY,
                     f"拒绝直接改写已批准产物 {artifact_name}：会破坏 hash 与门控一致性。",
-                    f"走改版流程：`specflow gate revise {artifact_name}` 后再改，"
-                    "或按 gate 流程重新批准。",
+                    f"走改版流程：`specflow gate revise {artifact_name}` 后再改，或按 gate 流程重新批准。",
                 )
 
     # C-02 测试角色写实现
@@ -529,7 +588,8 @@ def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> R
         )
         if looks_like_impl:
             return RuleHit(
-                "C-02", DENY,
+                "C-02",
+                DENY,
                 f"拒绝写入 {rel}：test_writer 角色只能写测试文件，不得写实现代码。",
                 "实现代码由 executor 在实现阶段写入；test_writer 请只写 tests/ 下的 test_*.py。",
             )
@@ -537,7 +597,8 @@ def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> R
     # C-03 Executor 改既有测试
     if role in {"executor", "impl", "implementer"} and _TEST_FILE_RE.match(lower_name):
         return RuleHit(
-            "C-03", DENY,
+            "C-03",
+            DENY,
             f"拒绝修改 {rel}：executor 不得删除/改写既有测试文件。",
             "实现阶段只改 src/ 实现文件；需要调整测试时交 test_writer 或人工确认。",
         )
@@ -550,9 +611,9 @@ def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> R
         if rel not in declared:
             declared_text = "、".join(declared) if declared else "（未声明任何文件）"
             return RuleHit(
-                "C-01", DENY,
-                f"拒绝写入 {rel}：不在 {task_id} 声明的写入范围内"
-                f"（声明：{declared_text}）。",
+                "C-01",
+                DENY,
+                f"拒绝写入 {rel}：不在 {task_id} 声明的写入范围内（声明：{declared_text}）。",
                 "如需扩大范围，先更新 tasks.md 的 files[] 并重新门控，再继续实现。",
             )
 
@@ -574,11 +635,10 @@ def check_path_scope(
     """
     del tasks_artifact  # 判定只依赖 task 自身的 files[]，保留参数以符合 07 契约
     ctx: dict[str, Any] = {"role": role, "project_dir": project_dir}
-    if not isinstance(task, Mapping) or not (
-        task.get("id") or task.get("files")
-    ):
+    if not isinstance(task, Mapping) or not (task.get("id") or task.get("files")):
         return RuleHit(
-            "C-01", DENY,
+            "C-01",
+            DENY,
             f"拒绝写入 {path}：缺少任务范围上下文（tasks.md 中找不到当前任务声明）。",
             "先确认 tasks.md 当前任务并带上 task（含 files[]）再写入；"
             "如需扩大范围请先更新 tasks.md 并重新门控。",

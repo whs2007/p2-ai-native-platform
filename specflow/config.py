@@ -2,6 +2,7 @@
 
 优先级：overrides > 进程环境变量 > <project_dir>/.env > <platform_root>/.env > 默认值。
 """
+
 from __future__ import annotations
 
 import os
@@ -34,8 +35,7 @@ def _as_bool(raw: Any, default: bool = False, *, key: str = "") -> bool:
     if text in _FALSE:
         return False
     raise UsageError(
-        f"配置项 {key or '<未命名>'} 的布尔值非法：{raw!r}"
-        "（可选 1/true/yes/on 或 0/false/no/off）"
+        f"配置项 {key or '<未命名>'} 的布尔值非法：{raw!r}（可选 1/true/yes/on 或 0/false/no/off）"
     )
 
 
@@ -122,6 +122,7 @@ class Settings:
     breaker_cooldown_s: float = 30.0
     enterprise_timeout_s: float = 30.0
     job_timeout_s: float = 0.0
+    metrics_enabled: bool = True
 
     # ------------------------------------------------------------------ #
     # 派生路径
@@ -201,11 +202,9 @@ class Settings:
         overrides: Mapping[str, Any] | None = None,
     ) -> Settings:
         overrides = dict(overrides or {})
-        project = Path(
-            project_dir
-            or os.environ.get("SPECFLOW_PROJECT_DIR")
-            or os.getcwd()
-        ).expanduser().resolve()
+        project = (
+            Path(project_dir or os.environ.get("SPECFLOW_PROJECT_DIR") or os.getcwd()).expanduser().resolve()
+        )
 
         dotenvs = [read_dotenv(project / ".env"), read_dotenv(_PLATFORM_ROOT / ".env")]
 
@@ -286,6 +285,7 @@ class Settings:
             breaker_cooldown_s=_as_float(pick("SPECFLOW_BREAKER_COOLDOWN_S", 30.0), 30.0),
             enterprise_timeout_s=_as_float(pick("SPECFLOW_ENTERPRISE_TIMEOUT_S", 30.0), 30.0),
             job_timeout_s=_as_float(pick("SPECFLOW_JOB_TIMEOUT_S", 0.0), 0.0),
+            metrics_enabled=_bool_env(pick, "SPECFLOW_METRICS", True),
         )
 
     def with_overrides(self, **kw: Any) -> Settings:

@@ -1,4 +1,5 @@
 """python -m specflow 入口。"""
+
 from __future__ import annotations
 
 import sys

@@ -1,4 +1,5 @@
 """静态质量门禁：AST 语法 + 危险调用检测。"""
+
 from __future__ import annotations
 
 from specflow.agents.static_check import check_implementation
@@ -31,7 +32,8 @@ def test_dynamic_execution_is_reported(tmp_path) -> None:
 
 def test_shell_true_is_reported(tmp_path) -> None:
     path = _write(
-        tmp_path, "src/runner.py",
+        tmp_path,
+        "src/runner.py",
         "import subprocess\nsubprocess.run('ls', shell=True)\n",
     )
     issues = check_implementation(tmp_path, [path])

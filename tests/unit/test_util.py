@@ -1,4 +1,5 @@
 """公共内核单元测试：util（docs/07 §2.3）。"""
+
 from __future__ import annotations
 
 from pathlib import Path

@@ -1,4 +1,5 @@
 """`specflow status`：7 阶段 / 门控 / 产物表格与 --check 校验（docs/07 §5.10）。"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -77,8 +78,14 @@ def collect_status(settings: Settings, *, check: bool = False) -> dict[str, Any]
                 for issue in artifact_schema.validate(artifact):
                     problems.append(f"{name}: {issue}")
                 recorded = (state.artifacts or {}).get(name) or {}
-                if artifact.status == "approved" and recorded.get("hash") and recorded["hash"] != artifact.hash:
-                    problems.append(f"{name}: tampered（state hash {recorded['hash']} ≠ 文件 {artifact.hash}）")
+                if (
+                    artifact.status == "approved"
+                    and recorded.get("hash")
+                    and recorded["hash"] != artifact.hash
+                ):
+                    problems.append(
+                        f"{name}: tampered（state hash {recorded['hash']} ≠ 文件 {artifact.hash}）"
+                    )
             produced.append(item)
         gate = None
         if stage.human_gate:
@@ -147,12 +154,15 @@ def render_status(report: dict[str, Any]) -> str:
     lines.append("|---|---|---|---|---|")
     for row in report.get("stages", []):
         mark = "->" if row["current"] else ("OK" if row["reached"] else ".")
-        products = "、".join(
-            f"{item['name']}({item.get('status', '-')} v{item.get('version', '-')})"
-            if item.get("exists")
-            else f"{item['name']}(缺失)"
-            for item in row["produced"]
-        ) or "-"
+        products = (
+            "、".join(
+                f"{item['name']}({item.get('status', '-')} v{item.get('version', '-')})"
+                if item.get("exists")
+                else f"{item['name']}(缺失)"
+                for item in row["produced"]
+            )
+            or "-"
+        )
         gate = "-"
         if row.get("gate"):
             gate = f"{row['gate']['name']}={row['gate']['status']}"

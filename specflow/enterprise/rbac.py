@@ -3,6 +3,7 @@
 角色分层：viewer < developer < gate-approver < admin。
 权限判定是纯函数，撤销/轮换状态落盘，跨进程可见；权限拒绝与放行都写审计。
 """
+
 from __future__ import annotations
 
 import base64
@@ -35,7 +36,9 @@ MAX_REVOCATIONS = 10_000
 _READ = frozenset({"stage:read", "artifact:read", "audit:read", "org:read", "job:read"})
 _WRITE = _READ | frozenset({"stage:run", "artifact:write", "platform:call", "job:trigger"})
 _APPROVE = _WRITE | frozenset({"gate:approve", "gate:review", "org:publish", "org:resolve"})
-_ADMIN = _APPROVE | frozenset({"identity:issue", "identity:revoke", "identity:rotate", "audit:verify", "enterprise:config"})
+_ADMIN = _APPROVE | frozenset(
+    {"identity:issue", "identity:revoke", "identity:rotate", "audit:verify", "enterprise:config"}
+)
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "viewer": frozenset(_READ),

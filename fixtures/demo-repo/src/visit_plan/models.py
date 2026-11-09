@@ -1,4 +1,5 @@
 """拜访计划领域模型（演示仓库最小实现）。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

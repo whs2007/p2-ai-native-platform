@@ -5,6 +5,7 @@
 - AC-16：首轮失败 → 失败项回流 → 第 2 轮全绿（rounds=2，verdict=pass）；
 - AC-17：`max_rounds=1` 时超限 → verdict=needs_human，保留测试文件与失败项。
 """
+
 from __future__ import annotations
 
 import json

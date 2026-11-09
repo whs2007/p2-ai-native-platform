@@ -8,6 +8,7 @@ Python 函数返回值——这是 hooks 从「CLI 子进程自证」走向「�
     python scripts/hooks_integration_smoke.py
     python scripts/hooks_integration_smoke.py --project /path/to/repo
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,15 +23,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def _env(project: Path) -> dict[str, str]:
     env = os.environ.copy()
-    env.update({
-        "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
-        "SPECFLOW_PROJECT_DIR": str(project),
-        "LLM_MODE": "mock",
-        "PLATFORM_MODE": "mock",
-        "SPECFLOW_OWNER": "smoke.tester",
-        "SPECFLOW_STRICT_HOOKS": "0",
-        "PYTHONIOENCODING": "utf-8",
-    })
+    env.update(
+        {
+            "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
+            "SPECFLOW_PROJECT_DIR": str(project),
+            "LLM_MODE": "mock",
+            "PLATFORM_MODE": "mock",
+            "SPECFLOW_OWNER": "smoke.tester",
+            "SPECFLOW_STRICT_HOOKS": "0",
+            "PYTHONIOENCODING": "utf-8",
+        }
+    )
     return env
 
 
@@ -38,8 +41,13 @@ def _prepare(project: Path) -> None:
     project.mkdir(parents=True, exist_ok=True)
     proc = subprocess.run(
         [sys.executable, "-m", "specflow", "init", "--target", str(project)],
-        cwd=str(ROOT), env=_env(project), capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=60,
+        cwd=str(ROOT),
+        env=_env(project),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
     )
     if proc.returncode != 0:
         raise SystemExit(f"初始化演示仓库失败：{proc.stdout}\n{proc.stderr}")
@@ -49,8 +57,13 @@ def _invoke(event: str, payload: dict, project: Path) -> tuple[int, dict, str]:
     proc = subprocess.run(
         [sys.executable, "-m", "specflow", "hook", event],
         input=json.dumps(payload, ensure_ascii=False),
-        cwd=str(project), env=_env(project), capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=60,
+        cwd=str(project),
+        env=_env(project),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
     )
     try:
         parsed = json.loads((proc.stdout or "").strip().splitlines()[-1])
@@ -68,16 +81,35 @@ def main(argv: list[str] | None = None) -> int:
     common = {"session_id": "hooks-smoke", "cwd": str(project)}
     cases: list[tuple[str, dict, int, str]] = [
         ("SessionStart", {**common, "hook_event_name": "SessionStart"}, 0, "注入基线上下文"),
-        ("UserPromptSubmit", {**common, "hook_event_name": "UserPromptSubmit", "prompt": "/project-init"}, 0, "命令解析与门控"),
-        ("PreToolUse", {
-            **common, "hook_event_name": "PreToolUse", "tool_name": "Bash",
-            "tool_input": {"command": "git reset --hard HEAD~3"},
-        }, 0, "危险命令硬阻断（permissionDecision=deny）"),
-        ("PostToolUse", {
-            **common, "hook_event_name": "PostToolUse", "tool_name": "Write",
-            "tool_input": {"file_path": ".spec/artifacts/prd.md"},
-            "tool_response": {"ok": True},
-        }, 0, "产物追踪与索引"),
+        (
+            "UserPromptSubmit",
+            {**common, "hook_event_name": "UserPromptSubmit", "prompt": "/project-init"},
+            0,
+            "命令解析与门控",
+        ),
+        (
+            "PreToolUse",
+            {
+                **common,
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_input": {"command": "git reset --hard HEAD~3"},
+            },
+            0,
+            "危险命令硬阻断（permissionDecision=deny）",
+        ),
+        (
+            "PostToolUse",
+            {
+                **common,
+                "hook_event_name": "PostToolUse",
+                "tool_name": "Write",
+                "tool_input": {"file_path": ".spec/artifacts/prd.md"},
+                "tool_response": {"ok": True},
+            },
+            0,
+            "产物追踪与索引",
+        ),
     ]
     print(f"宿主 Hooks 协议冒烟 ｜ 仓库：{project}")
     print("=" * 76)

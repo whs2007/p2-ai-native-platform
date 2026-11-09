@@ -11,6 +11,7 @@
 对外仍严格实现 `PlatformAdapter` 的固定返回键；额外键只追加不改名，
 因此 `engine/runner.py` 的 S1/S4/S6 无需任何改动即可切换到真实执行。
 """
+
 from __future__ import annotations
 
 import ast
@@ -43,10 +44,23 @@ FIXTURE_PIPELINE_FAIL = "pipeline-fail"
 FIXTURE_RPC_ERROR = "rpc-error"
 _KNOWN_FIXTURES = frozenset({FIXTURE_PIPELINE_FAIL, FIXTURE_RPC_ERROR})
 _DEFAULT_FIXTURE_ALIASES = frozenset({"", "default", "none", "ok", "passed"})
-_SKIP_DIRS = frozenset({
-    ".git", ".spec", "__pycache__", ".pytest_cache", ".pytest-tmp", ".demo",
-    ".venv", "venv", "build", "dist", "node_modules", ".mypy_cache", ".ruff_cache",
-})
+_SKIP_DIRS = frozenset(
+    {
+        ".git",
+        ".spec",
+        "__pycache__",
+        ".pytest_cache",
+        ".pytest-tmp",
+        ".demo",
+        ".venv",
+        "venv",
+        "build",
+        "dist",
+        "node_modules",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
 _IMAGE_REF_RE = re.compile(r"!\[([^\]]*)\]\(([^)\s]+)")
 
 
@@ -103,7 +117,9 @@ class LocalPlatform:
         for directory in (self.root, self.docs_dir, self.features_dir, self.runs_dir):
             directory.mkdir(parents=True, exist_ok=True)
         runtime = self._runtime_of()
-        self._identity = runtime.issue_identity(settings) if runtime is not None else auth.ensure_identity(settings)
+        self._identity = (
+            runtime.issue_identity(settings) if runtime is not None else auth.ensure_identity(settings)
+        )
         self._ensure_docs()
 
     def _runtime_of(self) -> Any | None:
@@ -152,9 +168,7 @@ class LocalPlatform:
                 sources = sorted(path for path in base.glob("*.md") if path.is_file())
                 if sources:
                     break
-        by_path = {
-            str(item.get("path")): item for item in old_items if isinstance(item, dict)
-        }
+        by_path = {str(item.get("path")): item for item in old_items if isinstance(item, dict)}
         items: list[dict[str, Any]] = []
         for index, source in enumerate(sources):
             target = self.docs_dir / source.name
@@ -163,22 +177,27 @@ class LocalPlatform:
             candidate = by_path.get(source.name)
             prior: dict[str, Any] = candidate if isinstance(candidate, dict) else {}
             doc_id = str(prior.get("doc_id") or f"DOC-{2041 + index}")
-            items.append({
-                "doc_id": doc_id,
-                "title": source.stem.replace("-", " "),
-                "status": str(prior.get("status") or "active"),
-                "url": f"local://docs/{target.name}",
-                "path": source.name,
-                "aliases": [doc_id, source.stem],
-            })
+            items.append(
+                {
+                    "doc_id": doc_id,
+                    "title": source.stem.replace("-", " "),
+                    "status": str(prior.get("status") or "active"),
+                    "url": f"local://docs/{target.name}",
+                    "path": source.name,
+                    "aliases": [doc_id, source.stem],
+                }
+            )
         if items == old_items and self._manifest_path.is_file():
             return  # 没有新增/删除，不重写避免无意义的时间戳抖动
-        self._write_json(self._manifest_path, {
-            "items": items,
-            "generated_at": now_iso(),
-            "source": "filesystem",
-            "root": str(self.docs_dir),
-        })
+        self._write_json(
+            self._manifest_path,
+            {
+                "items": items,
+                "generated_at": now_iso(),
+                "source": "filesystem",
+                "root": str(self.docs_dir),
+            },
+        )
 
     def _write_json(self, path: Path, payload: Any) -> None:
         atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
@@ -223,13 +242,15 @@ class LocalPlatform:
             ocr_text = ""
             if sidecar.is_file():
                 ocr_text = sidecar.read_text(encoding="utf-8", errors="replace").strip()
-            images.append({
-                "name": ref,
-                "alt": match.group(1),
-                "exists": image_path.is_file(),
-                "text": ocr_text,
-                "ocr_available": bool(ocr_text),
-            })
+            images.append(
+                {
+                    "name": ref,
+                    "alt": match.group(1),
+                    "exists": image_path.is_file(),
+                    "text": ocr_text,
+                    "ocr_available": bool(ocr_text),
+                }
+            )
         return images
 
     # ---- sso ---------------------------------------------------------- #
@@ -249,15 +270,17 @@ class LocalPlatform:
 
     # ---- docs-shuttle ------------------------------------------------- #
     def docs_list(self) -> dict[str, Any]:
-        return {"items": [
-            {
-                "doc_id": item.get("doc_id"),
-                "title": item.get("title"),
-                "status": item.get("status"),
-                "url": item.get("url"),
-            }
-            for item in self._manifest()
-        ]}
+        return {
+            "items": [
+                {
+                    "doc_id": item.get("doc_id"),
+                    "title": item.get("title"),
+                    "status": item.get("status"),
+                    "url": item.get("url"),
+                }
+                for item in self._manifest()
+            ]
+        }
 
     def docs_get(self, doc_id: str) -> dict[str, Any]:
         entry = self._doc_entry(doc_id)
@@ -312,7 +335,9 @@ class LocalPlatform:
         return {
             "doc_id": entry.get("doc_id"),
             "filename": path.name,
-            "content_type": "text/markdown" if path.suffix.lower() in {".md", ".markdown"} else "application/octet-stream",
+            "content_type": "text/markdown"
+            if path.suffix.lower() in {".md", ".markdown"}
+            else "application/octet-stream",
             "content": content,
             "bytes": len(content),
         }
@@ -517,11 +542,13 @@ class LocalPlatform:
         logs: list[str] = []
 
         errors = self._static_scan()
-        steps.append({
-            "name": "ast-parse",
-            "status": "passed" if not errors else "failed",
-            "detail": "全部 .py 语法通过" if not errors else "；".join(errors[:5]),
-        })
+        steps.append(
+            {
+                "name": "ast-parse",
+                "status": "passed" if not errors else "failed",
+                "detail": "全部 .py 语法通过" if not errors else "；".join(errors[:5]),
+            }
+        )
         logs.append(f"[ast-parse] {steps[-1]['detail']}")
 
         unit = self._run_pytest()
@@ -529,19 +556,23 @@ class LocalPlatform:
         logs.append(f"[pytest] {unit['status']}: {unit['detail']}\n{unit['output'][:800]}")
 
         manifest = self._build_manifest(run_dir)
-        steps.append({
-            "name": "build-manifest",
-            "status": "passed",
-            "detail": f"{manifest['file_count']} 个文件 / {manifest['bytes']} 字节 / sha256={manifest['sha256'][:12]}",
-        })
+        steps.append(
+            {
+                "name": "build-manifest",
+                "status": "passed",
+                "detail": f"{manifest['file_count']} 个文件 / {manifest['bytes']} 字节 / sha256={manifest['sha256'][:12]}",
+            }
+        )
         logs.append(f"[build-manifest] {steps[-1]['detail']}")
 
         if self.fixture == FIXTURE_PIPELINE_FAIL:
-            steps.append({
-                "name": "fixture/pipeline-fail",
-                "status": "failed",
-                "detail": "按 fixture 注入失败作业（用于演示 QA 阻断分支）",
-            })
+            steps.append(
+                {
+                    "name": "fixture/pipeline-fail",
+                    "status": "failed",
+                    "detail": "按 fixture 注入失败作业（用于演示 QA 阻断分支）",
+                }
+            )
             logs.append("[fixture/pipeline-fail] 强制失败")
 
         status = "passed" if all(step["status"] == "passed" for step in steps) else "failed"
@@ -562,16 +593,21 @@ class LocalPlatform:
         if runtime is not None and job_record is not None:
             final_state = "passed" if status == "passed" else "failed"
             runtime.jobs.transition(
-                job_record.job_id, final_state, by="runner",
-                reason=f"{len(steps)} 个步骤 / {duration_s}s", audit=runtime.audit,
+                job_record.job_id,
+                final_state,
+                by="runner",
+                reason=f"{len(steps)} 个步骤 / {duration_s}s",
+                audit=runtime.audit,
             )
-            job.update({
-                "job_id": job_record.job_id,
-                "state": final_state,
-                "attempt": job_record.attempt,
-                "correlation_id": job_record.correlation_id,
-                "timeout_s": job_record.timeout_s,
-            })
+            job.update(
+                {
+                    "job_id": job_record.job_id,
+                    "state": final_state,
+                    "attempt": job_record.attempt,
+                    "correlation_id": job_record.correlation_id,
+                    "timeout_s": job_record.timeout_s,
+                }
+            )
         self._write_json(run_dir / "job.json", job)
         atomic_write_text(run_dir / "job.log", "\n\n".join(logs) + "\n")
         result = {"run_id": run_id, "branch": branch, "status": status, "duration_s": duration_s, "url": url}
@@ -595,11 +631,13 @@ class LocalPlatform:
             "executor": "local",
         }
         if job.get("job_id"):
-            result.update({
-                "job_id": job["job_id"],
-                "state": job.get("state"),
-                "attempt": job.get("attempt"),
-            })
+            result.update(
+                {
+                    "job_id": job["job_id"],
+                    "state": job.get("state"),
+                    "attempt": job.get("attempt"),
+                }
+            )
         return result
 
     # ---- rpc（真发 HTTP 请求）------------------------------------------ #
@@ -658,7 +696,9 @@ class LocalPlatform:
                     self._send(404, {"ok": False, "error": {"code": "NOT_FOUND", "message": self.path}})
                     return
                 if (self.headers.get("Authorization") or "") != f"Bearer {expected_token}":
-                    self._send(401, {"ok": False, "error": {"code": "UNAUTHORIZED", "message": "Bearer 令牌无效"}})
+                    self._send(
+                        401, {"ok": False, "error": {"code": "UNAUTHORIZED", "message": "Bearer 令牌无效"}}
+                    )
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
@@ -666,12 +706,18 @@ class LocalPlatform:
                 except (ValueError, UnicodeDecodeError):
                     payload = {}
                 if platform.fixture == FIXTURE_RPC_ERROR:
-                    self._send(503, {
-                        "ok": False,
-                        "error": {"code": "STAGING_UNAVAILABLE", "message": "按 fixture 注入 staging 不可用"},
-                    })
+                    self._send(
+                        503,
+                        {
+                            "ok": False,
+                            "error": {
+                                "code": "STAGING_UNAVAILABLE",
+                                "message": "按 fixture 注入 staging 不可用",
+                            },
+                        },
+                    )
                     return
-                method = self.path[len("/rpc/"):]
+                method = self.path[len("/rpc/") :]
                 result = platform._staging_validate(method, payload if isinstance(payload, Mapping) else {})
                 if isinstance(result, dict) and result.get("error"):
                     self._send(422, {"ok": False, "method": method, **result})

@@ -5,6 +5,7 @@
 - 单一 spec_dir 复用同一 runtime（缓存），避免 `get_platform → LocalPlatform → runtime` 递归；
 - 所有能力都是 stdlib，不引入服务、数据库或中间件。
 """
+
 from __future__ import annotations
 
 import atexit
@@ -105,7 +106,9 @@ class EnterpriseRuntime:
         token = auth.issue_token(claims, secret, kid=kid)
         store.parent.mkdir(parents=True, exist_ok=True)
         store.write_text(
-            json.dumps({"token": token, "issued_by": "specflow enterprise", **claims}, ensure_ascii=False, indent=2),
+            json.dumps(
+                {"token": token, "issued_by": "specflow enterprise", **claims}, ensure_ascii=False, indent=2
+            ),
             encoding="utf-8",
         )
         try:  # 身份令牌文件在 POSIX 上仅本人可读
@@ -172,7 +175,9 @@ class EnterpriseRuntime:
                 detail={"jti": identity.jti, "permission": permission},
                 correlation_id=correlation_id(),
             )
-            raise PermissionDenied(f"身份令牌已被撤销：{identity.jti}", hint="重新执行 specflow auth issue 签发新令牌")
+            raise PermissionDenied(
+                f"身份令牌已被撤销：{identity.jti}", hint="重新执行 specflow auth issue 签发新令牌"
+            )
         self.policy.authorize(
             identity,
             permission,

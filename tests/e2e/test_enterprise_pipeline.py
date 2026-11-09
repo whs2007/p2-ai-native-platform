@@ -3,6 +3,7 @@
 验证生产级属性确实落在真实流水线上：审批被 RBAC 放行并写审计、
 平台调用走弹性代理、CI 作业有状态机、审计链可独立校验、组织库可回灌。
 """
+
 from __future__ import annotations
 
 import json
@@ -17,15 +18,27 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_enterprise_demo_end_to_end(tmp_path: Path) -> None:
     workdir = tmp_path / "demo-repo"
     env = os.environ.copy()
-    env.update({
-        "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
-        "LLM_MODE": "mock",
-        "SPECFLOW_OWNER": "lin.xu",
-        "PYTHONIOENCODING": "utf-8",
-    })
+    env.update(
+        {
+            "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
+            "LLM_MODE": "mock",
+            "SPECFLOW_OWNER": "lin.xu",
+            "PYTHONIOENCODING": "utf-8",
+        }
+    )
     proc = subprocess.run(
-        [sys.executable, "scripts/demo.py", "--mode", "mock", "--platform", "local",
-         "--enterprise", "--reset", "--workdir", str(workdir)],
+        [
+            sys.executable,
+            "scripts/demo.py",
+            "--mode",
+            "mock",
+            "--platform",
+            "local",
+            "--enterprise",
+            "--reset",
+            "--workdir",
+            str(workdir),
+        ],
         cwd=str(ROOT),
         env=env,
         capture_output=True,
@@ -47,7 +60,13 @@ def test_enterprise_demo_end_to_end(tmp_path: Path) -> None:
     events = [json.loads(line) for line in chain.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(events) >= 10
     actions = {event["action"] for event in events}
-    assert {"rbac.authorize", "rbac.identity", "gate.approve", "job.transition", "platform.rpc_call"} <= actions
+    assert {
+        "rbac.authorize",
+        "rbac.identity",
+        "gate.approve",
+        "job.transition",
+        "platform.rpc_call",
+    } <= actions
     assert [event["seq"] for event in events] == list(range(1, len(events) + 1))
 
     from specflow.enterprise.audit import AuditLog

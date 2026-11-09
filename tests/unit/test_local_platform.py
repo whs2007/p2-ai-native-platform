@@ -1,4 +1,5 @@
 """LocalPlatform：本地真实执行后端的契约与行为（非 mock 数据）。"""
+
 from __future__ import annotations
 
 import json

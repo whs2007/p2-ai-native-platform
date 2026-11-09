@@ -1,4 +1,5 @@
 """四角色 Agent 单测（docs/07 §5.8）：Planner 计划校验、TestWriter 禁写实现、Executor 范围检查、Verifier 真跑 pytest。"""
+
 from __future__ import annotations
 
 import copy
@@ -184,12 +185,14 @@ def test_test_writer_writes_test_file_before_impl(tmp_path):
 def test_test_writer_rejects_implementation_file(tmp_path):
     repo = _make_repo(tmp_path)
     ctx = _ctx(repo)
-    result = TestWriter(StubLLM(
-        {
-            "files": [{"path": "src/visit_plan/importer.py", "content": "x = 1\n"}],
-            "cases": 3,
-        }
-    )).write(ctx)
+    result = TestWriter(
+        StubLLM(
+            {
+                "files": [{"path": "src/visit_plan/importer.py", "content": "x = 1\n"}],
+                "cases": 3,
+            }
+        )
+    ).write(ctx)
     with pytest.raises(GateBlocked, match="C-02"):
         TestWriter(StubLLM({})).apply(ctx, result)
     assert not (repo / "src" / "visit_plan" / "importer.py").exists()
@@ -211,12 +214,14 @@ def test_test_writer_rejects_too_few_cases(tmp_path):
 def test_test_writer_rejects_out_of_scope_path(tmp_path):
     repo = _make_repo(tmp_path)
     ctx = _ctx(repo)
-    result = TestWriter(StubLLM(
-        {
-            "files": [{"path": "docs/test_notes.py", "content": "def test_x():\n    pass\n"}],
-            "cases": 3,
-        }
-    )).write(ctx)
+    result = TestWriter(
+        StubLLM(
+            {
+                "files": [{"path": "docs/test_notes.py", "content": "def test_x():\n    pass\n"}],
+                "cases": 3,
+            }
+        )
+    ).write(ctx)
     with pytest.raises(GateBlocked):
         TestWriter(StubLLM({})).apply(ctx, result)
     assert not (repo / "docs").exists()
@@ -247,9 +252,7 @@ def test_executor_writes_impl_round1_and_round2_differs(tmp_path):
 def test_executor_rejects_out_of_scope_file(tmp_path):
     repo = _make_repo(tmp_path)
     ctx = _ctx(repo)
-    result = Executor(StubLLM(
-        {"files": [{"path": "src/other/impl.py", "content": "x = 1\n"}]}
-    )).apply(ctx)
+    result = Executor(StubLLM({"files": [{"path": "src/other/impl.py", "content": "x = 1\n"}]})).apply(ctx)
     with pytest.raises(GateBlocked, match="C-01"):
         Executor(MockLLM()).write(ctx, result)
     assert not (repo / "src" / "other").exists()
@@ -258,9 +261,9 @@ def test_executor_rejects_out_of_scope_file(tmp_path):
 def test_executor_rejects_modifying_tests(tmp_path):
     repo = _make_repo(tmp_path)
     ctx = _ctx(repo)
-    result = Executor(StubLLM(
-        {"files": [{"path": "tests/test_importer.py", "content": "def test_x():\n    pass\n"}]}
-    )).apply(ctx)
+    result = Executor(
+        StubLLM({"files": [{"path": "tests/test_importer.py", "content": "def test_x():\n    pass\n"}]})
+    ).apply(ctx)
     with pytest.raises(GateBlocked, match="C-03"):
         Executor(MockLLM()).write(ctx, result)
 
@@ -289,10 +292,18 @@ def test_normalize_rel_path_rejects_escape(tmp_path):
 def test_check_scope_rules_for_roles(tmp_path):
     repo = _make_repo(tmp_path)
     task = DEMO_TASK
-    assert check_scope("src/visit_plan/importer.py", task=task, role="executor", project_dir=repo).severity == "allow"
+    assert (
+        check_scope("src/visit_plan/importer.py", task=task, role="executor", project_dir=repo).severity
+        == "allow"
+    )
     assert check_scope("docs/readme.md", task=task, role="executor", project_dir=repo).rule_id == "C-01"
-    assert check_scope("src/visit_plan/importer.py", task=task, role="test_writer", project_dir=repo).rule_id == "C-02"
-    assert check_scope("tests/test_importer.py", task=task, role="executor", project_dir=repo).rule_id == "C-03"
+    assert (
+        check_scope("src/visit_plan/importer.py", task=task, role="test_writer", project_dir=repo).rule_id
+        == "C-02"
+    )
+    assert (
+        check_scope("tests/test_importer.py", task=task, role="executor", project_dir=repo).rule_id == "C-03"
+    )
 
 
 def test_agent_context_failure_items_are_independent():

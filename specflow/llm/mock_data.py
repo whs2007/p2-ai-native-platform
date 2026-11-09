@@ -11,6 +11,7 @@
   生成的测试不使用 pytest `tmp_path`（改用系统临时目录下手动建目录），
   以便在受限沙箱（无 0o700 目录权限）中也能跑通 `/add` 的完整闭环。
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -144,7 +145,10 @@ _PRD = {
 _EXPLORE = {
     "modules": [
         {"path": "src/visit_plan/importer.py", "purpose": "待新增：CSV 导入入口 import_plans(path)。"},
-        {"path": "src/visit_plan/models.py", "purpose": "已有 Plan 数据类（store_code/store_name/plan_date/owner）。"},
+        {
+            "path": "src/visit_plan/models.py",
+            "purpose": "已有 Plan 数据类（store_code/store_name/plan_date/owner）。",
+        },
         {"path": "tests/test_importer.py", "purpose": "待新增：导入行为的 pytest 用例。"},
     ],
     "constraints": [

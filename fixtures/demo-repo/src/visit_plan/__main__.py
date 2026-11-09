@@ -2,6 +2,7 @@
 
 `/project-init` 通过本文件识别仓库入口点（entry point）。
 """
+
 from __future__ import annotations
 
 import argparse

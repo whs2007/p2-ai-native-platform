@@ -1,4 +1,5 @@
 """LLM 层单测（docs/07 §5.7）：mock 确定性 + live 适配（monkeypatch urllib，不跑真实网络）。"""
+
 from __future__ import annotations
 
 import io
@@ -122,9 +123,7 @@ def test_mock_covers_all_output_schemas():
     for scenario, schema in OUTPUT_SCHEMAS.items():
         default = mock_data.RESPONSES[scenario]["default"]
         assert json_validate(default, schema) == [], f"{scenario} 的 default 不满足 OUTPUT_SCHEMAS"
-        result = MockLLM().complete(
-            [{"role": "user", "content": "hi"}], schema=schema, scenario=scenario
-        )
+        result = MockLLM().complete([{"role": "user", "content": "hi"}], schema=schema, scenario=scenario)
         assert result.mode == "mock"
         assert result.data == default
         assert json_validate(result.data, schema) == []
@@ -171,9 +170,7 @@ def test_mock_returns_deepcopy():
 def test_mock_schema_mismatch_surfaces_fixture_problem():
     broken_schema = {"type": "object", "required": ["definitely_missing"]}
     with pytest.raises(UsageError, match="JSON Schema"):
-        MockLLM().complete(
-            [{"role": "user", "content": "x"}], schema=broken_schema, scenario="tdd-impl"
-        )
+        MockLLM().complete([{"role": "user", "content": "x"}], schema=broken_schema, scenario="tdd-impl")
 
 
 def test_mock_never_touches_network(monkeypatch):
@@ -293,13 +290,9 @@ def test_live_retries_once_on_schema_mismatch(monkeypatch, tmp_path):
 
 def test_live_json_retry_exhausted_raises_llm_error(monkeypatch, tmp_path):
     settings = _settings(tmp_path, LLM_MODE="live", LLM_API_KEY="k")
-    calls = _install_urlopen(
-        monkeypatch, [_chat_payload("still not json"), _chat_payload("{oops}")]
-    )
+    calls = _install_urlopen(monkeypatch, [_chat_payload("still not json"), _chat_payload("{oops}")])
     with pytest.raises(LLMError, match="JSON"):
-        OpenAICompatClient(settings).complete(
-            [{"role": "user", "content": "x"}], schema=_answer_schema()
-        )
+        OpenAICompatClient(settings).complete([{"role": "user", "content": "x"}], schema=_answer_schema())
     assert len(calls) == 2
 
 
@@ -329,9 +322,7 @@ def test_live_http_error_retries_once_then_llm_error(monkeypatch, tmp_path):
         [_http_error(500, "boom-server-500"), _http_error(500, "boom-server-500")],
     )
     with pytest.raises(LLMError) as excinfo:
-        OpenAICompatClient(settings).complete(
-            [{"role": "user", "content": "x"}], schema=_answer_schema()
-        )
+        OpenAICompatClient(settings).complete([{"role": "user", "content": "x"}], schema=_answer_schema())
     message = str(excinfo.value)
     assert "500" in message
     assert "boom-server-500" in message
@@ -342,9 +333,7 @@ def test_live_timeout_retries_once_then_llm_error(monkeypatch, tmp_path):
     settings = _settings(tmp_path, LLM_MODE="live", LLM_API_KEY="k")
     calls = _install_urlopen(monkeypatch, [TimeoutError("timed out")])
     with pytest.raises(LLMError, match="重试"):
-        OpenAICompatClient(settings).complete(
-            [{"role": "user", "content": "x"}], schema=_answer_schema()
-        )
+        OpenAICompatClient(settings).complete([{"role": "user", "content": "x"}], schema=_answer_schema())
     assert len(calls) == 2
 
 
@@ -352,9 +341,7 @@ def test_live_timeout_retries_once_then_llm_error(monkeypatch, tmp_path):
 # live 适配：缓存
 # ---------------------------------------------------------------------- #
 def test_live_cache_hit_avoids_second_request(monkeypatch, tmp_path):
-    settings = _settings(
-        tmp_path, LLM_MODE="live", LLM_API_KEY="k", LLM_CACHE="1"
-    )
+    settings = _settings(tmp_path, LLM_MODE="live", LLM_API_KEY="k", LLM_CACHE="1")
     calls = _install_urlopen(monkeypatch, [_chat_payload('{"answer": 3}')])
     client = OpenAICompatClient(settings)
     messages = [{"role": "user", "content": "cache-me"}]

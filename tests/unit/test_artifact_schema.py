@@ -1,4 +1,5 @@
 """产物结构契约：9 类产物的必备 meta / 章节 / 附录 / 结构断言（docs/07 §4.3）。"""
+
 from __future__ import annotations
 
 import copy
@@ -75,7 +76,12 @@ def valid_appendix(name: str) -> dict[str, Any]:
             "risks": [
                 {"id": "RISK-01", "desc": "空行崩溃", "mitigation": "逐行 strip", "rollback": "回退上一版"},
                 {"id": "RISK-02", "desc": "重复编码", "mitigation": "seen 去重", "rollback": "关闭导入入口"},
-                {"id": "RISK-03", "desc": "日期格式", "mitigation": "fromisoformat", "rollback": "回退旧解析"},
+                {
+                    "id": "RISK-03",
+                    "desc": "日期格式",
+                    "mitigation": "fromisoformat",
+                    "rollback": "回退旧解析",
+                },
             ],
         },
         "tasks.md": {
@@ -222,11 +228,7 @@ def test_missing_section_detected(tmp_path: Path, name: str) -> None:
 
 @pytest.mark.parametrize(
     "name,key",
-    [
-        (name, key)
-        for name in sorted(EXPECTED_NAMES)
-        for key in schema.ARTIFACT_SCHEMAS[name].required_meta
-    ],
+    [(name, key) for name in sorted(EXPECTED_NAMES) for key in schema.ARTIFACT_SCHEMAS[name].required_meta],
 )
 def test_missing_required_meta_detected(tmp_path: Path, name: str, key: str) -> None:
     artifact = build(tmp_path, name, meta={key: None})

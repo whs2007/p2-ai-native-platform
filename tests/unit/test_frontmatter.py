@@ -1,4 +1,5 @@
 """front-matter YAML 子集：解析 / 渲染 / 目录（docs/07 §4.1、ADR-003）。"""
+
 from __future__ import annotations
 
 import pytest
@@ -53,14 +54,7 @@ def test_parse_scalar_types() -> None:
 
 
 def test_parse_quoted_scalars_with_special_chars() -> None:
-    text = (
-        '---\n'
-        'a: "x: y, z"\n'
-        'b: "true"\n'
-        'c: "123"\n'
-        'd: "say \\"hi\\""\n'
-        '---\n'
-    )
+    text = '---\na: "x: y, z"\nb: "true"\nc: "123"\nd: "say \\"hi\\""\n---\n'
     meta, _body = frontmatter.parse(text)
     assert meta["a"] == "x: y, z"
     assert meta["b"] == "true"

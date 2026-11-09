@@ -7,6 +7,7 @@ AC-13（PreToolUse deny/ask/allow + 替代方案）、AC-14（PostToolUse 登记
 输入样例来自 `tests/fixtures/hooks/*.json`（docs/04 §5 的原始 JSON 示例），
 `cwd` 由 `tests/conftest.py` 的 `hook_runner` 注入临时仓库副本，避免读写真实 fixture。
 """
+
 from __future__ import annotations
 
 import json
@@ -61,7 +62,7 @@ def test_session_start_injects_rules_templates_and_stage(hook_runner, inited_rep
 
     context = output["additionalContext"]
     assert "## 基线规则" in context
-    assert "R-0" in context            # init 写入的 AGENTS.md §2 规则
+    assert "R-0" in context  # init 写入的 AGENTS.md §2 规则
     assert "## 模板索引" in context
     assert "## 当前阶段" in context
 
@@ -110,9 +111,7 @@ def test_session_start_truncates_over_budget(hook_runner, inited_repo: Path) -> 
     assert "已截断" in context
 
 
-def test_session_start_degrades_when_agents_md_missing(
-    hook_runner, inited_repo: Path
-) -> None:
+def test_session_start_degrades_when_agents_md_missing(hook_runner, inited_repo: Path) -> None:
     """AC-11 / 02 §4.4：AGENTS.md 缺失 → 最小规则 + 告警，不阻断（exit 0）。"""
     (inited_repo / "AGENTS.md").unlink()
 
@@ -129,9 +128,7 @@ def test_session_start_degrades_when_agents_md_missing(
 # ---------------------------------------------------------------------- #
 # UserPromptSubmit
 # ---------------------------------------------------------------------- #
-def test_user_prompt_submit_gate_failure_blocks_with_exit_2(
-    hook_runner, inited_repo: Path
-) -> None:
+def test_user_prompt_submit_gate_failure_blocks_with_exit_2(hook_runner, inited_repo: Path) -> None:
     """AC-12：越级 /plan-task（design.md 未批准）→ continue=false + exit 2 + stderr 单行。"""
     proc = hook_runner("UserPromptSubmit", load_hook_fixture("user_prompt_submit_block.json"))
 
@@ -213,9 +210,7 @@ def _write_valid_prd(repo: Path) -> None:
     )
 
 
-def test_user_prompt_submit_gate_pass_injects_upstream_summary(
-    hook_runner, inited_repo: Path
-) -> None:
+def test_user_prompt_submit_gate_pass_injects_upstream_summary(hook_runner, inited_repo: Path) -> None:
     """门控通过 → 注入上游摘要（≤ prompt_budget=300 token）并放行。"""
     _write_valid_prd(inited_repo)
 
@@ -247,9 +242,7 @@ def test_user_prompt_submit_without_command_allowed(hook_json) -> None:
 # ---------------------------------------------------------------------- #
 # PreToolUse
 # ---------------------------------------------------------------------- #
-def test_pre_tool_use_denies_dangerous_command_with_alternative(
-    hook_json, inited_repo: Path
-) -> None:
+def test_pre_tool_use_denies_dangerous_command_with_alternative(hook_json, inited_repo: Path) -> None:
     """AC-13：D-02 git reset --hard → deny JSON（exit 0），理由带替代方案。"""
     data, code = hook_json("PreToolUse", load_hook_fixture("pre_tool_use_deny.json"))
 
@@ -328,8 +321,7 @@ def test_post_tool_use_registers_file_into_index(hook_runner, inited_repo: Path)
     target = inited_repo / "src" / "visit_plan" / "importer.py"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(
-        "from pathlib import Path\n\n\ndef import_plans(path: Path) -> list:\n"
-        "    return []\n",
+        "from pathlib import Path\n\n\ndef import_plans(path: Path) -> list:\n    return []\n",
         encoding="utf-8",
     )
     payload = load_hook_fixture("post_tool_use_write.json")
@@ -368,9 +360,7 @@ def test_post_tool_use_registers_artifact_into_index(hook_runner, inited_repo: P
     assert "prd.md" in data["hookSpecificOutput"]["additionalContext"]
     assert data["specflow"]["tracked"]["artifact"] == "prd.md"
 
-    index = json.loads(
-        (inited_repo / ".spec" / "index" / "artifacts.json").read_text(encoding="utf-8")
-    )
+    index = json.loads((inited_repo / ".spec" / "index" / "artifacts.json").read_text(encoding="utf-8"))
     assert "prd.md" in index["artifacts"]
 
 
@@ -385,17 +375,17 @@ def test_post_tool_use_never_blocks_even_without_file(hook_json) -> None:
 # ---------------------------------------------------------------------- #
 # 异常降级矩阵（07 §7）
 # ---------------------------------------------------------------------- #
-def _corrupt_state(repo: Path) -> None:
-    (repo / ".spec" / "state.json").write_text("{ not valid json", encoding="utf-8")
+# v3.2 起 state.json 损坏会被隔离并自愈（ADR-020），不再向上传异常；
+# 异常注入改为「坏 stdin JSON」：HookInput.from_stdin() 抛 HookError，
+# 由 run_hook 的 except 进入默认 fail-open / strict fail-closed 降级分支。
+_RAW_BAD_INPUT = "{ not valid json"
 
 
-def test_hook_exception_defaults_to_fail_open(hook_json, inited_repo: Path) -> None:
+def test_hook_exception_defaults_to_fail_open(hook_raw, inited_repo: Path) -> None:
     """默认 fail-open：hook 处理异常 → allow/continue + trace 记 error（exit 0）。"""
-    _corrupt_state(inited_repo)
-    data, code = hook_json(
-        "UserPromptSubmit", load_hook_fixture("user_prompt_submit_plain.json")
-    )
-    assert code == 0
+    proc = hook_raw("UserPromptSubmit", _RAW_BAD_INPUT)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
     assert data["continue"] is True
     assert data["specflow"]["error"]
 
@@ -403,15 +393,15 @@ def test_hook_exception_defaults_to_fail_open(hook_json, inited_repo: Path) -> N
     assert records and records[-1]["error"], "fail-open 也必须在 trace 里记 error"
 
 
-def test_hook_exception_strict_mode_fail_closed(hook_json, inited_repo: Path) -> None:
+def test_hook_exception_strict_mode_fail_closed(hook_raw, inited_repo: Path) -> None:
     """SPECFLOW_STRICT_HOOKS=1：PreToolUse 异常 → deny JSON（exit 0）。"""
-    _corrupt_state(inited_repo)
-    data, code = hook_json(
+    proc = hook_raw(
         "PreToolUse",
-        load_hook_fixture("pre_tool_use_allow.json"),
+        _RAW_BAD_INPUT,
         extra_env={"SPECFLOW_STRICT_HOOKS": "1"},
     )
-    assert code == 0
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
     output = data["hookSpecificOutput"]
     assert output["permissionDecision"] == "deny"
     assert "fail-closed" in output["permissionDecisionReason"]
@@ -421,9 +411,7 @@ def test_hook_exception_strict_mode_fail_closed(hook_json, inited_repo: Path) ->
 # ---------------------------------------------------------------------- #
 # 样例输入自带校验
 # ---------------------------------------------------------------------- #
-@pytest.mark.parametrize(
-    "fixture_name", sorted(path.name for path in HOOK_FIXTURES.glob("*.json"))
-)
+@pytest.mark.parametrize("fixture_name", sorted(path.name for path in HOOK_FIXTURES.glob("*.json")))
 def test_hook_input_fixtures_are_valid(fixture_name: str) -> None:
     payload = json.loads((HOOK_FIXTURES / fixture_name).read_text(encoding="utf-8"))
     assert payload["hook_event_name"] in {

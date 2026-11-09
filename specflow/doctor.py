@@ -1,4 +1,5 @@
 """`specflow doctor`：环境与配置自检（docs/07 §5.10）。"""
+
 from __future__ import annotations
 
 import importlib.util
@@ -45,7 +46,9 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
             )
         )
         if not settings.llm_api_key:
-            checks.append(CheckItem("llm_key", "FAIL", "LLM_MODE=live 但没有 LLM_API_KEY；可切 LLM_MODE=mock"))
+            checks.append(
+                CheckItem("llm_key", "FAIL", "LLM_MODE=live 但没有 LLM_API_KEY；可切 LLM_MODE=mock")
+            )
     elif mode == "mock":
         checks.append(CheckItem("llm_mode", "PASS", "mock（离线确定，零网络）"))
     else:  # pragma: no cover - Settings 已校验
@@ -93,14 +96,10 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
         )
 
     project = settings.project_dir
-    checks.append(
-        CheckItem("project_dir", "PASS" if project.is_dir() else "FAIL", str(project))
-    )
+    checks.append(CheckItem("project_dir", "PASS" if project.is_dir() else "FAIL", str(project)))
     spec_path = settings.state_path
     if not spec_path.exists():
-        checks.append(
-            CheckItem("spec_init", "WARN", f"未初始化：cd {project} 后执行 specflow init")
-        )
+        checks.append(CheckItem("spec_init", "WARN", f"未初始化：cd {project} 后执行 specflow init"))
     else:
         try:
             from specflow.engine.state import StateStore
@@ -157,8 +156,7 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
         CheckItem(
             "stage_defs_consistency",
             "PASS" if consistency["ok"] else "FAIL",
-            f"内置降级表 vs SKILL.md：校验 {consistency['checked']} 阶段 / "
-            f"{len(drift)} 处漂移{drift_text}",
+            f"内置降级表 vs SKILL.md：校验 {consistency['checked']} 阶段 / {len(drift)} 处漂移{drift_text}",
         )
     )
 
@@ -181,7 +179,11 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
         )
     )
 
-    templates = [item for item in settings.templates_dir.glob("*") if item.is_file()] if settings.templates_dir.exists() else []
+    templates = (
+        [item for item in settings.templates_dir.glob("*") if item.is_file()]
+        if settings.templates_dir.exists()
+        else []
+    )
     checks.append(
         CheckItem(
             "templates",
@@ -191,7 +193,11 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
     )
 
     writable = _check_writable(project)
-    checks.append(CheckItem("writable", "PASS" if writable else "FAIL", "项目目录可写" if writable else "项目目录不可写"))
+    checks.append(
+        CheckItem(
+            "writable", "PASS" if writable else "FAIL", "项目目录可写" if writable else "项目目录不可写"
+        )
+    )
 
     from specflow.enterprise.runtime import maybe_runtime
 
@@ -214,7 +220,9 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
                 + (f"；断点 #{audit['broken_at']} {audit['reason']}" if not audit["ok"] else "；链完整"),
             )
         )
-        open_breakers = [key for key, value in runtime.circuits.snapshot().items() if value["state"] == "open"]
+        open_breakers = [
+            key for key, value in runtime.circuits.snapshot().items() if value["state"] == "open"
+        ]
         checks.append(
             CheckItem(
                 "circuit_breakers",
@@ -222,13 +230,21 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
                 f"打开中的熔断：{'、'.join(open_breakers) if open_breakers else '无'}",
             )
         )
-        checks.append(CheckItem("job_state_machine", "PASS", f"作业分布 {runtime.jobs.snapshot()['by_state'] or '无作业'}"))
+        checks.append(
+            CheckItem(
+                "job_state_machine", "PASS", f"作业分布 {runtime.jobs.snapshot()['by_state'] or '无作业'}"
+            )
+        )
     else:
         checks.append(CheckItem("enterprise_profile", "PASS", "未启用（SPECFLOW_ENTERPRISE=1 开启）"))
 
     pytest_available = importlib.util.find_spec("pytest") is not None
     checks.append(
-        CheckItem("pytest", "PASS" if pytest_available else "WARN", "已安装（用于 Verifier/QA）" if pytest_available else "未安装：pip install pytest")
+        CheckItem(
+            "pytest",
+            "PASS" if pytest_available else "WARN",
+            "已安装（用于 Verifier/QA）" if pytest_available else "未安装：pip install pytest",
+        )
     )
 
     ok = all(item.status != "FAIL" for item in checks)

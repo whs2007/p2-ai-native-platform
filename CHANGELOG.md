@@ -3,6 +3,35 @@
 本文件记录 specflow 的可发布变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。**验证数据与过程汇报不放这里，也不放 README**。
 
+## [3.2.0] - 2026-11-09
+
+把「宣称的工程属性」变成「可验证的工程证据」。全部能力零运行时依赖，均带可复现命令。
+
+### 新增
+
+- **可观测性**：`specflow/observability.py` 提供 Counter / Gauge / Histogram（labels、线程安全、序列数上限）、Prometheus 文本暴露、带 trace_id/span_id 的结构化 JSON 日志；runner 对每个阶段记录结果、耗时、退出码、门控失败数、TDD 轮次。新增 `specflow metrics [--format prometheus]` 与 Web `/metrics`（访问令牌保护）。
+- **SLO 与错误预算**：`specflow/slo.py` 计算阶段成功率、延迟 P95、TDD 收敛率与燃尽率；样本不足时明确不判定而不伪造达标。新增 `specflow slo [--days N]`。
+- **性能基线**：`benchmarks/benchmark.py` 输出 p50/p95/p99 与「事件/秒」，`baseline.json` 固基线，`--check --threshold 1.5` 阻断退化。
+- **灾备演练**：`scripts/dr_drill.py` 三场景（产物删除后恢复 / 审计链篡改定位 / 整链截断与目录删除检测），输出 JSON 报告与 RTO/RPO，失败返回非 0。
+- **ADR 体系**：`docs/adr/` 20 篇决策记录（001–012 正典化、013–020 本轮整改）；`scripts/check_docs.py` 强制链接可达、索引完整、编号连续，并支持 `--release` 校验 pyproject 与包内版本一致。
+- **公开文档**：`docs/16-灾备与恢复演练.md`、`docs/17-可观测性与SLO.md`。
+- **工程可复现**：`py.typed`、`.python-version`、issue 模板、CI 徽章；dev 依赖全部夹上界，pre-commit 的 ruff 版本与 `pyproject` 对齐；修正 `[project.urls]` 指向真实仓库。
+
+### 修复
+
+- **Windows 并发原子写**：`os.replace` 与并发共享读冲突时抛 `PermissionError` 导致写丢失；`atomic_write_text` / `load_json` 增加仅 nt 生效的有限指数退避（POSIX 零开销）。`tests/unit/test_concurrency.py` 锁住该行为。
+- **状态损坏静默清零**：`state.json` 顶层非对象或解析失败时隔离为 `.corrupt-<时间戳>` 并从空白状态启动，不再无声吞掉进度（ADR-020）。
+- **作业状态与审计顺序**：`JobStore.transition` / `replay` 的审计写入失败改为记录降级原因，不再把「已完成的迁移」误报为失败。
+- **Web 控制台绕过审计**：审批 / 运行动作写入防篡改链（意图 + 结果两段）；补 CSRF 双提交、令牌桶限流、安全响应头。
+- **审计链吞吐**：新增 `AuditLog.emit_batch()`，一次加锁 / 一次 head 与锚点落盘，哈希链语义与逐条写入完全一致；实测 7 → 348 事件/秒（49×）。
+
+### 工程门禁
+
+- `.github/workflows/ci.yml` 拆为四个独立 job：`static`（ruff check / format / mypy 零 ignore / bandit medium+）、`docs-consistency`（死链 + ADR + 版本）、`test`（3 OS × 2 Python + 覆盖率 + 两档演示）、`perf`（基线退化）。
+- 全仓 `ruff format` 落地并通过 `ruff check` / `mypy` / `bandit`。
+- 测试从 494 → **596 例**（unit 35 文件 / 550、contract 2 / 36、e2e 6 / 10）：新增可观测、SLO、并发竞态、strict 门控回归、Web 加固，并补齐 doctor / actions / status / openai_compat / stub_server 的直接单测。
+- `docs/05`、`docs/09` 顶部标注当前基线，历史 378/412/452 快照保留为证据链；`docs/09 §8` 的「CI 可选」描述改为实际四道门禁。
+
 ## [3.1.0] - 2026-11-08
 
 一次性修复 2026-11-08 全量审计发现的全部缺陷（P0 6 项 / P1 14 项 / P2 9 项），

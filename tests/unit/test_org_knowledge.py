@@ -1,4 +1,5 @@
 """组织级知识库：跨项目发布、去重、冲突落盘、AGENTS.md 幂等注入。"""
+
 from __future__ import annotations
 
 from specflow.org_knowledge import OrgStore, normalize_rule

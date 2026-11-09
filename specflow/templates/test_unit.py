@@ -11,6 +11,7 @@
     - 至少 3 条用例，其中 1 条为边界/异常场景；
     - 断言使用明确的期望值，不写 `assert result` 这类弱断言。
 """
+
 from __future__ import annotations
 
 # 被测对象：from <package>.<module> import <function>

@@ -33,7 +33,9 @@ def test_create_branch(git_repo: Path) -> None:
     assert result["created"] is True and result["switched"] is True
     current = subprocess.run(
         ["git", "-C", str(git_repo), "branch", "--show-current"],
-        text=True, capture_output=True, check=True,
+        text=True,
+        capture_output=True,
+        check=True,
     ).stdout.strip()
     assert current == "feature/demo"
 
@@ -41,7 +43,9 @@ def test_create_branch(git_repo: Path) -> None:
 def test_reuse_existing_branch(git_repo: Path) -> None:
     initial = subprocess.run(
         ["git", "-C", str(git_repo), "branch", "--show-current"],
-        text=True, capture_output=True, check=True,
+        text=True,
+        capture_output=True,
+        check=True,
     ).stdout.strip()
     assert ensure_feature_branch(git_repo, "feature/demo")["created"] is True
     _git(git_repo, "switch", initial)

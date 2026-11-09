@@ -12,6 +12,7 @@
 只用于展示，**绝不参与门控判定**——否则旧规则会静默放宽 `:approved` 约束。
 真正的硬门控请走 `specflow run <命令>`（CLI 始终以 SKILL.md 为准）。
 """
+
 from __future__ import annotations
 
 import re
@@ -148,12 +149,10 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
     stage_obj, defn, degraded = _support.resolve_stage(settings, command)
     if defn is None:
         known = "、".join(sorted(_support.load_stage_defs(settings))) or "（阶段表不可用）"
-        context = (
-            f"未知命令 {command}：未匹配任何阶段命令，本次按普通对话放行。"
-            f"可用命令：{known}"
-        )
+        context = f"未知命令 {command}：未匹配任何阶段命令，本次按普通对话放行。可用命令：{known}"
         return inject(
-            "UserPromptSubmit", context,
+            "UserPromptSubmit",
+            context,
             meta={"unknown_command": command, "degraded": degraded},
         )
 
@@ -168,7 +167,8 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
             "或改用 `specflow run <命令>` 走 CLI 硬门控（始终以 SKILL.md 为准）。"
         )
         return inject(
-            "UserPromptSubmit", context,
+            "UserPromptSubmit",
+            context,
             meta={
                 "command": command,
                 "stage": stage_id,

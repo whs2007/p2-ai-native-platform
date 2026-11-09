@@ -10,6 +10,7 @@
 - HTTP 非 2xx / 超时：重试 1 次，仍失败抛 `LLMError`（含状态码与前 200 字）；
 - `LLM_CACHE=1` 时按 `sha1(model + messages + schema)` 缓存到 `.spec/cache/llm/`。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -99,9 +100,7 @@ class OpenAICompatClient:
                 except LLMError as exc:  # JSON 非法
                     last_error = exc
                 if attempt == 1:
-                    raise LLMError(
-                        f"live LLM 输出未通过 JSON/schema 校验（已纠错重试 1 次）：{last_error}"
-                    )
+                    raise LLMError(f"live LLM 输出未通过 JSON/schema 校验（已纠错重试 1 次）：{last_error}")
                 conversation = [
                     *conversation,
                     {"role": "assistant", "content": text},
@@ -157,9 +156,7 @@ class OpenAICompatClient:
                 transport_attempts += 1
             except (TimeoutError, OSError) as exc:
                 if transport_attempts >= 1:
-                    raise LLMError(
-                        f"live LLM 请求失败（已重试 1 次）：{type(exc).__name__}: {exc}"
-                    ) from exc
+                    raise LLMError(f"live LLM 请求失败（已重试 1 次）：{type(exc).__name__}: {exc}") from exc
                 transport_attempts += 1
 
     def _build_payload(

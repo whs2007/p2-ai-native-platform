@@ -3,6 +3,7 @@
 本模块只依赖标准库与 `specflow.{errors,jsonschema,util}`，不得 import
 `agents` / `engine`（依赖方向见 07 §1）。
 """
+
 from __future__ import annotations
 
 import json
@@ -107,15 +108,12 @@ def parse_json_object(text: str, *, source: str = "LLM") -> dict[str, Any]:
             try:
                 data = json.loads(cleaned[start : end + 1])
             except json.JSONDecodeError as exc:
-                raise LLMError(
-                    f"{source} 返回的不是合法 JSON：{exc}；内容前 200 字：{preview}"
-                ) from exc
+                raise LLMError(f"{source} 返回的不是合法 JSON：{exc}；内容前 200 字：{preview}") from exc
         else:
             raise LLMError(f"{source} 返回的不是合法 JSON：内容前 200 字：{preview}") from None
     if not isinstance(data, dict):
         raise LLMError(
-            f"{source} 返回的 JSON 顶层必须是对象，实际是 {type(data).__name__}；"
-            f"内容前 200 字：{preview}"
+            f"{source} 返回的 JSON 顶层必须是对象，实际是 {type(data).__name__}；内容前 200 字：{preview}"
         )
     return data
 

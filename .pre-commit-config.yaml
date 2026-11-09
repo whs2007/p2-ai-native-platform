@@ -12,7 +12,9 @@ repos:
         args: ["--maxkb=512"]
       - id: detect-private-key
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
+    # 与 pyproject.toml 的 dev 依赖区间保持一致（ruff>=0.17,<0.18），
+    # 否则本地 hook 与 `python -m ruff format` 会互相改写同一文件。
+    rev: v0.17.4
     hooks:
       - id: ruff
         args: ["--fix"]
@@ -23,3 +25,13 @@ repos:
       - id: bandit
         args: ["-r", "specflow", "-ll", "-q"]
         pass_filenames: false
+  # 类型检查放在本地 hook：直接用当前解释器里的 mypy，
+  # 保证与 `python -m mypy`、CI static job 三者完全一致。
+  - repo: local
+    hooks:
+      - id: mypy
+        name: mypy (specflow)
+        entry: python -m mypy
+        language: system
+        pass_filenames: false
+        files: ^specflow/

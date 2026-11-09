@@ -7,6 +7,7 @@
 `SPECFLOW_STRICT_HOOKS=1`（`settings.strict_hooks`）时 **fail-closed**
 （PreToolUse 给 deny JSON，其余事件 exit 2）。
 """
+
 from __future__ import annotations
 
 import importlib
@@ -34,9 +35,7 @@ _EVENT_MODULES: dict[str, str] = {
     "PostToolUse": "specflow.hooks.post_tool_use",
 }
 
-_CANONICAL_EVENTS = {
-    name.lower().replace("-", "").replace("_", ""): name for name in _EVENT_MODULES
-}
+_CANONICAL_EVENTS = {name.lower().replace("-", "").replace("_", ""): name for name in _EVENT_MODULES}
 
 _FAIL_OPEN_HINT = "已 fail-open 放行；如要严格阻断请设置 SPECFLOW_STRICT_HOOKS=1。"
 

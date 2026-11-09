@@ -1,4 +1,5 @@
 """规则回灌：只追加 / 去重 / 冲突 / 上限 / 版本（docs/07 §4.6、docs/04 §7）。"""
+
 from __future__ import annotations
 
 from pathlib import Path

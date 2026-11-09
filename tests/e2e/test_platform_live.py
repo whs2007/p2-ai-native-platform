@@ -3,6 +3,7 @@
 验证 `PLATFORM_MODE=live` 时，`/prd-input --doc` 真的经 HTTP 平台取文档/OCR，
 而不是走 mock 分支。
 """
+
 from __future__ import annotations
 
 import threading

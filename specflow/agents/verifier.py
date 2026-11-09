@@ -4,6 +4,7 @@
 `[sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider", *rel_test_files]`，
 cwd=项目根，不做任何 mock —— TDD 的“自证”必须来自真实测试进程。
 """
+
 from __future__ import annotations
 
 import os
@@ -66,9 +67,7 @@ def parse_pytest_output(output: str, returncode: int | None = None) -> dict[str,
     if not failure_items and (failed_count or error_count):
         snippets = [line.strip() for line in _E_LINE.findall(output)][:5]
         detail = "；".join(snippets) if snippets else "pytest 报告失败"
-        failure_items.append(
-            {"case": "<pytest>", "error": detail[:500], "action": _FAIL_ACTION}
-        )
+        failure_items.append({"case": "<pytest>", "error": detail[:500], "action": _FAIL_ACTION})
 
     passed = returncode == 0 and not failed_count and not error_count and passed_count > 0
     total = passed_count + failed_count + error_count

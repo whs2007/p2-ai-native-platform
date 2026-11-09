@@ -1,4 +1,5 @@
 """本地身份令牌：签发、验签、篡改、过期、密钥复用。"""
+
 from __future__ import annotations
 
 import json
@@ -24,7 +25,9 @@ def test_issue_and_verify_roundtrip() -> None:
 def test_tampered_payload_is_rejected() -> None:
     token = auth.issue_token({"user_id": "lin.xu", "name": "lin.xu", "roles": ["viewer"]}, SECRET)
     head, _body, signature = token.split(".")
-    forged = json.dumps({"user_id": "root", "name": "root", "roles": ["admin"], "exp": int(time.time()) + 999})
+    forged = json.dumps(
+        {"user_id": "root", "name": "root", "roles": ["admin"], "exp": int(time.time()) + 999}
+    )
     import base64
 
     fake_body = base64.urlsafe_b64encode(forged.encode()).rstrip(b"=").decode()
@@ -61,9 +64,14 @@ def test_secret_is_stable_across_calls(tmp_path) -> None:
 def test_ensure_identity_persists_and_reuses(tmp_path) -> None:
     from specflow.config import Settings
 
-    settings = Settings.load(project_dir=tmp_path, overrides={
-        "LLM_MODE": "mock", "PLATFORM_MODE": "local", "SPECFLOW_OWNER": "lin.xu",
-    })
+    settings = Settings.load(
+        project_dir=tmp_path,
+        overrides={
+            "LLM_MODE": "mock",
+            "PLATFORM_MODE": "local",
+            "SPECFLOW_OWNER": "lin.xu",
+        },
+    )
     first = auth.ensure_identity(settings)
     second = auth.ensure_identity(settings)
     assert first["token"] == second["token"]

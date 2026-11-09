@@ -2,6 +2,7 @@
 
 全部使用 tmp_path 与伪时钟，零网络、零外部依赖，不触碰用户主目录。
 """
+
 from __future__ import annotations
 
 import json
@@ -101,9 +102,7 @@ def test_p0_3_lock_failure_refuses_write(tmp_path: Path) -> None:
 def test_stale_lock_is_reclaimed(tmp_path: Path) -> None:
     log = AuditLog(tmp_path / "audit")
     log.root.mkdir(parents=True, exist_ok=True)
-    log.lock_path.write_text(
-        json.dumps({"pid": 999999, "ts": time.time() - 30}), encoding="utf-8"
-    )
+    log.lock_path.write_text(json.dumps({"pid": 999999, "ts": time.time() - 30}), encoding="utf-8")
     assert log.emit(action="probe.after_stale_lock") is not None
     assert log.verify()["ok"] is True
 
@@ -135,11 +134,10 @@ def test_anchor_detects_rollback(tmp_path: Path) -> None:
     for index in range(3):
         log.emit(action=f"probe.{index}")
     events = log.events()
-    log.chain_path.write_text(json.dumps(events[0], sort_keys=True, separators=(",", ":")) + "\n",
-                              encoding="utf-8")
-    log.head_path.write_text(
-        json.dumps({"seq": 1, "hash": events[0]["hash"]}), encoding="utf-8"
+    log.chain_path.write_text(
+        json.dumps(events[0], sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8"
     )
+    log.head_path.write_text(json.dumps({"seq": 1, "hash": events[0]["hash"]}), encoding="utf-8")
     report = log.verify()
     assert report["status"] == "missing"
     assert report["ok"] is False
@@ -229,7 +227,10 @@ def test_rotate_keeps_old_key_and_old_token_verifiable(tmp_path: Path) -> None:
     assert len(registry.secrets()) == 2
     assert auth.verify_token(old_token, registry.secrets())["sub"] == "alice"
     fresh = registry.active()
-    assert auth.verify_token(auth.issue_token({"sub": "bob"}, fresh[1], kid=fresh[0]), registry.secrets())["sub"] == "bob"
+    assert (
+        auth.verify_token(auth.issue_token({"sub": "bob"}, fresh[1], kid=fresh[0]), registry.secrets())["sub"]
+        == "bob"
+    )
 
 
 def test_verify_token_single_secret_backward_compatible() -> None:
@@ -349,8 +350,12 @@ class _FlakyPlatform:
 def _proxy(root: Path, inner, *, retry_max: int = 2, timeout_s: float = 0.0):
     runtime = EnterpriseRuntime(settings_at(root, SPECFLOW_ENTERPRISE="1"))
     return ResilientPlatform(
-        inner, runtime, retry_max=retry_max, backoff_s=0.0,
-        timeout_s=timeout_s, sleeper=lambda _: None,
+        inner,
+        runtime,
+        retry_max=retry_max,
+        backoff_s=0.0,
+        timeout_s=timeout_s,
+        sleeper=lambda _: None,
     )
 
 
@@ -488,9 +493,12 @@ def _org(root: Path) -> OrgStore:
 def test_org_publish_provenance_and_dedupe(tmp_path: Path) -> None:
     org = _org(tmp_path / "org")
     result = org.publish(
-        project="p2", requirement="visit-import",
+        project="p2",
+        requirement="visit-import",
         rules=[{"id": "R-01", "text": "使用 pathlib 读写文件"}],
-        conflicts=["与 R-02 冲突"], version="v0.3", by="alice",
+        conflicts=["与 R-02 冲突"],
+        version="v0.3",
+        by="alice",
     )
     assert result["published"] == ["R-01"]
     assert result["schema_version"] == 2
@@ -498,7 +506,12 @@ def test_org_publish_provenance_and_dedupe(tmp_path: Path) -> None:
     assert rule["schema_version"] == 2
     assert rule["content_hash"] and "correlation_id" in rule and "approved_by_jti" in rule
     assert rule["source_project"] == "p2" and rule["approved_by"] == "alice"
-    duplicate = org.publish(project="p2", requirement="visit-import", rules=[{"id": "R-01", "text": "使用 pathlib 读写文件"}], by="alice")
+    duplicate = org.publish(
+        project="p2",
+        requirement="visit-import",
+        rules=[{"id": "R-01", "text": "使用 pathlib 读写文件"}],
+        by="alice",
+    )
     assert duplicate["skipped_duplicate"] == ["R-01"]
     assert org.summary()["schema_version"] == 2
 

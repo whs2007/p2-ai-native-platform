@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全问题（请勿公开提 Issue）
+    url: https://github.com/whs2007/p2-ai-native-platform/security/advisories/new
+    about: 漏洞请走私密报告渠道，见 SECURITY.md
+  - name: 使用问题与设计讨论
+    url: https://github.com/whs2007/p2-ai-native-platform/discussions
+    about: 安装、配置、嵌入其他项目等非缺陷问题

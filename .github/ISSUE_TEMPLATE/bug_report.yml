@@ -1,0 +1,55 @@
+name: Bug 报告
+description: 报告可复现的缺陷（崩溃、错误结果、门控/审计异常）
+title: "[bug] "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先跑 `python -m specflow doctor`，把输出附在下面——
+        有一半问题（.spec 未初始化、skills 缺失、live 缺 Key）在这一步就能定位。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 实际现象
+      description: 发生了什么？期望是什么？请给出具体命令与输出。
+      placeholder: |
+        执行 `specflow run "/tech-design"` 后退出码 2，提示 design 门未批准，但已 approve。
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 最小复现步骤
+      description: 从干净目录开始，按顺序列出命令。能贴 `.spec/state.json` 片段最好。
+      placeholder: |
+        1. specflow init
+        2. specflow run "/project-init"
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: doctor 输出
+      render: shell
+    validations:
+      required: false
+  - type: dropdown
+    id: mode
+    attributes:
+      label: 运行档位
+      options:
+        - mock（离线默认）
+        - local（本地真实执行）
+        - live（真实模型 / HTTP 平台）
+        - enterprise（SPECFLOW_ENTERPRISE=1）
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本与平台
+      placeholder: "specflow 3.0.0 / Windows 11 / Python 3.11.9"
+    validations:
+      required: true

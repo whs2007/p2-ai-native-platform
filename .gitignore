@@ -31,6 +31,7 @@ htmlcov/
 
 # ===== 临时 / 工具产物 =====
 .demo/
+benchmarks/.work/
 .t3probe/
 .tmp/
 .probe*/

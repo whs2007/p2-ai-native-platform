@@ -1,4 +1,5 @@
 """通用工具：时间 / hash / token 估算 / 原子读写 / 参数解析（docs/07 §2.3）。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -6,6 +7,7 @@ import json
 import math
 import os
 import re
+import time
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
@@ -13,6 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from specflow.errors import UsageError
+
+# Windows 下 os.replace / 读打开与并发冲突时的退避参数（仅 nt 生效）
+# 8 次指数退避累计约 2.5s，覆盖极端读写竞争；耗尽后如实抛出
+_REPLACE_MAX_ATTEMPTS = 8
+_REPLACE_BACKOFF_S = 0.01
 
 _TMP_SUFFIX = ".tmp"
 
@@ -112,12 +119,24 @@ def ensure_dir(path: Path) -> Path:
 
 
 def atomic_write_text(path: Path, text: str) -> None:
-    """先写同目录临时文件再 os.replace，避免半截文件。"""
+    """先写同目录临时文件再 os.replace，避免半截文件。
+
+    Windows 的 os.replace 在目标文件恰好被其他线程/进程以共享读打开时
+    会抛 PermissionError（WinError 5）。POSIX 上 replace 永不失败于此，
+    因此重试仅在 Windows 生效：有限次数 + 指数退避，耗尽后如实抛出。
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}{_TMP_SUFFIX}")
     try:
         tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, path)
+        for attempt in range(_REPLACE_MAX_ATTEMPTS):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if os.name != "nt" or attempt == _REPLACE_MAX_ATTEMPTS - 1:
+                    raise
+                time.sleep(_REPLACE_BACKOFF_S * (2**attempt))
     finally:
         if tmp.exists():
             try:
@@ -130,9 +149,21 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _read_text_retry(path: Path) -> str:
+    """Windows 上读打开可能与并发 os.replace 瞬时冲突，有限重试。"""
+    for attempt in range(_REPLACE_MAX_ATTEMPTS):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if os.name != "nt" or attempt == _REPLACE_MAX_ATTEMPTS - 1:
+                raise
+            time.sleep(_REPLACE_BACKOFF_S * (2**attempt))
+    raise AssertionError("unreachable")  # pragma: no cover
+
+
 def load_json(path: Path, default: Any = None) -> Any:
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(_read_text_retry(path))
     except FileNotFoundError:
         return default
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -176,8 +207,7 @@ def ensure_http_url(url: str, *, source: str = "URL") -> str:
     scheme = text.split("://", 1)[0].strip().lower() if "://" in text else ""
     if scheme not in _ALLOWED_URL_SCHEMES:
         raise UsageError(
-            f"{source} 的协议不受支持：{text[:80]!r}"
-            f"（只允许 {'/'.join(sorted(_ALLOWED_URL_SCHEMES))}）。",
+            f"{source} 的协议不受支持：{text[:80]!r}（只允许 {'/'.join(sorted(_ALLOWED_URL_SCHEMES))}）。",
             hint="检查 PLATFORM_BASE_URL / LLM_BASE_URL 等配置，不要指向 file:// 或本地路径。",
         )
     return text

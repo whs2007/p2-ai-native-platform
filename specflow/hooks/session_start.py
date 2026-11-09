@@ -3,6 +3,7 @@
 预算：`settings.session_budget`（默认 900 token 估算）。超限按 `util.truncate_by_tokens`
 截断并追加「已截断」标注；AGENTS.md 缺失/无 §2 时降级为内置最小规则 + 告警，**不阻断**（exit 0）。
 """
+
 from __future__ import annotations
 
 import re
@@ -88,9 +89,7 @@ def _template_index(settings: Any, project_dir: Path) -> tuple[list[str], str | 
         try:
             if base.is_dir():
                 files = sorted(
-                    path
-                    for path in list(base.glob("*.md")) + list(base.glob("*.py"))
-                    if path.is_file()
+                    path for path in list(base.glob("*.md")) + list(base.glob("*.py")) if path.is_file()
                 )
         except OSError:  # pragma: no cover - 权限异常
             files = []
@@ -98,10 +97,7 @@ def _template_index(settings: Any, project_dir: Path) -> tuple[list[str], str | 
             break
     if not files:
         return [], "未找到 templates/ 模板目录：先执行 /project-init 提取模板（本次注入不含模板索引）。"
-    lines = [
-        f"- templates/{path.name}（{_TEMPLATE_HINTS.get(path.stem, '模板')}）"
-        for path in files[:12]
-    ]
+    lines = [f"- templates/{path.name}（{_TEMPLATE_HINTS.get(path.stem, '模板')}）" for path in files[:12]]
     return lines, None
 
 
@@ -179,13 +175,9 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
         warnings.append("state.needs_human=true：TDD 已超限，需人工介入后再继续自动化流程。")
 
     if degraded:
-        rule_heading = (
-            f"## 基线规则（内置最小规则 {len(rules)} 条，AGENTS.md 缺失或缺 §2）"
-        )
+        rule_heading = f"## 基线规则（内置最小规则 {len(rules)} 条，AGENTS.md 缺失或缺 §2）"
     elif len(rules) >= MAX_INJECTED_RULES:
-        rule_heading = (
-            f"## 基线规则（AGENTS.md {version or 'v?'}，节选前 {MAX_INJECTED_RULES} 条）"
-        )
+        rule_heading = f"## 基线规则（AGENTS.md {version or 'v?'}，节选前 {MAX_INJECTED_RULES} 条）"
     else:
         rule_heading = f"## 基线规则（AGENTS.md {version or 'v?'}，节选）"
 

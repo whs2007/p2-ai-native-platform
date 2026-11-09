@@ -2,6 +2,7 @@
 
 全程 mock LLM + socket 打桩，证明"零网络依赖"。
 """
+
 from __future__ import annotations
 
 import json
@@ -69,9 +70,9 @@ def test_offline_full_flow(settings, repo: Path, monkeypatch: pytest.MonkeyPatch
     assert requirements and requirements[0]["id"].startswith("REQ-")
 
     # ---------------- AC-05 / AC-06 / AC-09 门控 ----------------
-    run(settings, ["run", "/plan-task"], expect=2)        # design 未生成
+    run(settings, ["run", "/plan-task"], expect=2)  # design 未生成
     run(settings, ["run", "/plan-task"], expect=2)
-    run(settings, ["run", "/plan-task"], expect=3)        # 连续 3 次 → NeedsHuman
+    run(settings, ["run", "/plan-task"], expect=3)  # 连续 3 次 → NeedsHuman
     assert state.load().gate_failures["plan-task"] >= 3
 
     # ---------------- S2 / S3 ----------------

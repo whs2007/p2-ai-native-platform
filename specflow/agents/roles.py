@@ -3,6 +3,7 @@
 四个角色 = 3 个 LLM Agent（planner / test_writer / executor）+ 1 个工具型 Agent（verifier）。
 白名单是**代码级硬约束**：未登记的工具调用直接 GateBlocked，而不是只写在文档里。
 """
+
 from __future__ import annotations
 
 from specflow.errors import GateBlocked

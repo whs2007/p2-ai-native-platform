@@ -1,5 +1,10 @@
 # AI-Native 全流程平台（Spec 驱动的 Agentic Software Engineering）
 
+[![CI](https://github.com/whs2007/p2-ai-native-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/whs2007/p2-ai-native-platform/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/whs2007/p2-ai-native-platform/actions/workflows/codeql.yml/badge.svg)](https://github.com/whs2007/p2-ai-native-platform/actions/workflows/codeql.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
+
 把「项目初始化 → 需求理解 → 技术设计 → 任务拆解 → TDD 实现 → QA 验证 → 归档沉淀」固化成**可执行、带人工门控、产物落盘**的 AI 研发流水线：9 条阶段命令、4 个 Hooks、一套产物契约，让 AI 只能按流程、按契约推进，而不是自由发挥。
 
 AI 写代码不缺能力，缺的是**过程约束**：上下文每次会话重建、阶段靠人脑串联、产物散落在对话里、危险命令无人拦、踩过的坑不沉淀。本平台把流程变成**状态机 + 产物契约 + 门控**——阶段是状态（`.spec/state.json`），产物是阶段间唯一可信输入（`.spec/artifacts/*.md`），越级命令在门控层就被阻断。
@@ -11,6 +16,8 @@ AI 写代码不缺能力，缺的是**过程约束**：上下文每次会话重�
 - **可替换的三后端**：`MockPlatform`（查表）/ `HttpPlatform`（REST + Bearer）/ `LocalPlatform`（本机真实跑 CI、真发 staging RPC）。
 - **可选生产级属性**：`SPECFLOW_ENTERPRISE=1` 叠加 RBAC、防篡改审计链、弹性平台调用、CI 作业状态机。
 - **可嵌入**：`specflow` 作为 CLI 装进任意目标仓库，Hooks 由宿主（如 Claude Code）注册。
+- **可度量、可演练**：零依赖指标内核（Prometheus 文本出口）+ SLO/错误预算 + 性能基线退化门禁 + 灾备演练脚本，见 [17 可观测性](./docs/17-可观测性与SLO.md)、[16 灾备演练](./docs/16-灾备与恢复演练.md)。
+- **决策可追溯**：[20 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」。
 
 > 本项目为个人原理复现与演示实现，不含任何公司内部资产；平台后端均为本地等价实现，未接入真实企业内网。代码与文档仅用于学习、演示与技术交流。
 
@@ -155,6 +162,8 @@ S5 内部是 Planner → Test Writer → Executor → Verifier 的 TDD 闭环；
 | `specflow org [--json]` | 查看组织知识库：已验证规则 / 来源项目 / 待审冲突 |
 | `specflow audit [--verify] [--tail N] [--json]` | 校验防篡改审计链；链损坏返回 exit 2 |
 | `specflow enterprise [--json]` | 企业级配置档快照：RBAC / 密钥 / 熔断 / 幂等 / 作业 / 审计 |
+| `specflow metrics [--format prometheus\|json]` | 可观测性出口：指标快照（Prometheus 文本 / JSON） |
+| `specflow slo [--days N] [--json] [--fail-on-miss]` | SLO 达成率与错误预算燃尽率（`--fail-on-miss` 供 CI 阻断） |
 
 9 条阶段命令：`/project-init`、`/domain-input`、`/prd-input`、`/explore`、`/tech-design`、`/plan-task`、`/add`、`/qa-validate`、`/archive`。
 
@@ -167,10 +176,13 @@ p2-ai-native-platform/
 ├─ README.md                  # 本文件
 ├─ pyproject.toml             # 零运行时依赖；console_scripts: specflow
 ├─ .env.example / hooks.json  # live 模型配置模板；宿主 hooks 注册
-├─ docs/                      # 项目文档：01-05、07-11
+├─ docs/                      # 项目文档：01-05、07-11、16-17 + adr/
+│  └─ adr/                    # 20 篇架构决策记录（背景 / 取舍 / 替代方案 / 验证方式）
 ├─ assets/                    # 本地素材（不入库）
 ├─ specflow/                  # 主包（stdlib only）
 │  ├─ cli.py config.py errors.py util.py jsonschema.py output_schemas.py doctor.py
+│  ├─ observability.py        # 指标内核（Counter/Gauge/Histogram）+ 结构化日志
+│  ├─ slo.py                  # SLO 达成率与错误预算燃尽率
 │  ├─ engine/                 # stages(解析 SKILL) / state / gate / runner(9 阶段) / actions / status
 │  ├─ artifacts/              # frontmatter / store / schema / indexer / lock / feedback
 │  ├─ hooks/                  # protocol / manager / rules / 4 个 handler
@@ -182,10 +194,11 @@ p2-ai-native-platform/
 │  ├─ enterprise/             # audit / rbac / resilience / jobs / runtime / context
 │  ├─ auth.py                 # HMAC 身份令牌（支持 kid/jti 轮换）
 │  └─ org_knowledge.py        # 组织级知识库（CAS / provenance / 撤回 / bundle）
-├─ .github/workflows/ci.yml   # 3 OS × 2 Python 矩阵 + 覆盖率
+├─ benchmarks/                # 性能基线脚本 + baseline.json（p50 回归门禁）
+├─ .github/workflows/         # ci / codeql / release
 ├─ fixtures/demo-repo/        # 离线演示仓库（visit-import：PRD/领域知识/既有测试）
 ├─ tests/                     # unit / contract / e2e
-└─ scripts/                   # demo.py / usage_report.py / platform_stub.py / hooks_integration_smoke.py
+└─ scripts/                   # demo / dr_drill（灾备演练） / check_docs / usage_report / platform_stub
 ```
 
 运行时产物只写目标仓库：`.spec/{state.json,artifacts,index,traces,backup,locks}` + 仓库根 `AGENTS.md` / `domain.md` / `index.md` / `templates/`。
@@ -204,6 +217,9 @@ p2-ai-native-platform/
 | 09 | [测试计划与验收矩阵](./docs/09-测试计划与验收矩阵.md) | 测试分层、离线确定性、AC 矩阵、live 人工验收、已知缺口 |
 | 10 | [Web 控制台](./docs/10-Web控制台.md) | 图形/终端双模式、阶段/门控/产物/Trace、TDD Agent 面板、API |
 | 11 | [嵌入其他项目与 Claude Code 示例](./docs/11-嵌入其他项目与ClaudeCode示例.md) | 作为 CLI 嵌入目标仓库、Claude Code hooks 配置、全流程示例、边界 |
+| 16 | [灾备与恢复演练](./docs/16-灾备与恢复演练.md) | 三类故障注入、RTO/RPO 口径、恢复手册、演练脚本用法与边界 |
+| 17 | [可观测性与 SLO](./docs/17-可观测性与SLO.md) | 指标清单、trace/结构化日志、SLO 与错误预算、与 doctor 的分工 |
+| ADR | [架构决策记录](./docs/adr/README.md) | 20 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、strict 门控语义…… |
 
 ## 8. 已知限制
 

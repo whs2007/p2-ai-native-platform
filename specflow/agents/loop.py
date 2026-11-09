@@ -13,6 +13,7 @@
 `tdd-report.md` 是**多任务汇总产物**，由 `engine.runner` 的 `/add` handler 依据
 `TDDOutcome` 渲染保存（本类只写 `tdd-report.jsonl` 事件流，避免双写与版本噪声）。
 """
+
 from __future__ import annotations
 
 import json
@@ -145,11 +146,7 @@ class TDDRunner:
         task_id = str(task.get("id") or "").strip()
         if not task_id:
             raise UsageError("任务缺少 id，无法执行 TDD")
-        limit = int(
-            max_rounds
-            if max_rounds is not None
-            else getattr(self.settings, "max_rounds", 3) or 3
-        )
+        limit = int(max_rounds if max_rounds is not None else getattr(self.settings, "max_rounds", 3) or 3)
         if limit < 1:
             raise UsageError(f"max_rounds 必须 ≥ 1，实际 {limit}")
 
@@ -239,7 +236,9 @@ class TDDRunner:
                 }
                 if static_issues:
                     last_result["passed"] = False
-                    last_result["failure_items"] = list(last_result.get("failure_items") or []) + static_issues
+                    last_result["failure_items"] = (
+                        list(last_result.get("failure_items") or []) + static_issues
+                    )
                     self._emit(
                         events,
                         round_no=round_no,
@@ -257,10 +256,7 @@ class TDDRunner:
                 event=event_name,
                 passed=last_result.get("passed_count", 0),
                 total=last_result.get("total", 0),
-                failure_items=[
-                    str(item.get("case", ""))
-                    for item in last_result.get("failure_items", [])
-                ],
+                failure_items=[str(item.get("case", "")) for item in last_result.get("failure_items", [])],
                 elapsed_ms=_elapsed_ms(started),
                 tokens=0,
             )
@@ -308,9 +304,7 @@ class TDDRunner:
     ) -> list[TDDOutcome]:
         outcomes: list[TDDOutcome] = []
         for task in tasks:
-            outcomes.append(
-                self.run_task(task, design=design, domain=domain, max_rounds=max_rounds)
-            )
+            outcomes.append(self.run_task(task, design=design, domain=domain, max_rounds=max_rounds))
         return outcomes
 
     # ------------------------------------------------------------------ #
@@ -369,13 +363,9 @@ class TDDRunner:
             return
         try:
             for path in impl_paths:
-                self.indexer.register_file(
-                    Path(path), task_id=task_id, stage="S5", source="executor"
-                )
+                self.indexer.register_file(Path(path), task_id=task_id, stage="S5", source="executor")
             for path in test_paths:
-                self.indexer.register_file(
-                    Path(path), task_id=task_id, stage="S5", source="test_writer"
-                )
+                self.indexer.register_file(Path(path), task_id=task_id, stage="S5", source="test_writer")
         except Exception:  # 索引是旁路能力，失败不回滚 TDD 结果
             return
 

@@ -3,6 +3,7 @@
 本期只有 `MockPlatform` 实现；未来接入真实平台时新增同接口实现，
 调用方（`engine/runner.py` 的 S1/S4/S6）不需要改动。
 """
+
 from __future__ import annotations
 
 from collections.abc import Mapping

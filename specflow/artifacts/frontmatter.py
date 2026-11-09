@@ -8,6 +8,7 @@
 
 不支持多行、注释、锚点、块序列（`- item` 独占一行）——复杂结构放正文附录 JSON。
 """
+
 from __future__ import annotations
 
 import re

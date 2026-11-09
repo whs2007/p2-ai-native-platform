@@ -5,6 +5,7 @@
 2. `load_stage_defs` 的解析失败有原因留痕，`strict=True` 能 fail-fast；
 3. 契约不可用时 hooks 返回 `gate=skip`，绝不拿内置降级表去判门控。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -39,9 +40,7 @@ def test_verify_detects_single_field_drift(settings) -> None:
 
 
 def test_verify_reports_missing_stage(settings) -> None:
-    result = _support.verify_stage_defs(
-        settings.skills_dir, fallback=_support.FALLBACK_STAGE_DEFS[:-1]
-    )
+    result = _support.verify_stage_defs(settings.skills_dir, fallback=_support.FALLBACK_STAGE_DEFS[:-1])
     assert result["ok"] is False
     assert any(
         d["field"] == "<stage>" and d["authoritative"] == "存在" and d["fallback"] == "缺失"
@@ -97,7 +96,8 @@ def test_degraded_hooks_skip_gate_instead_of_using_fallback(settings, monkeypatc
     from specflow.hooks import user_prompt_submit
 
     monkeypatch.setattr(
-        stages_mod, "load_stages",
+        stages_mod,
+        "load_stages",
         lambda _p: (_ for _ in ()).throw(RuntimeError("阶段契约不可用")),
     )
     outcome = user_prompt_submit.handle(
@@ -119,8 +119,5 @@ def test_normal_path_gate_still_uses_authoritative_contract(settings, inited_rep
     stage_obj, defn, degraded = _support.resolve_stage(settings, "/qa-validate")
     assert degraded is False
     assert stage_obj is not None
-    assert any(
-        req.artifact == "tdd-report.md" and req.status == "approved"
-        for req in stage_obj.requires
-    )
+    assert any(req.artifact == "tdd-report.md" and req.status == "approved" for req in stage_obj.requires)
     assert defn["id"] == "S6"

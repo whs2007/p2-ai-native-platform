@@ -1,4 +1,5 @@
 """TestWriter：先写/更新测试文件，绝不写实现（docs/07 §5.8）。"""
+
 from __future__ import annotations
 
 from collections.abc import Mapping

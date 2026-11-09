@@ -13,6 +13,7 @@
 
 内置表与 SKILL.md 冲突时**永远以 SKILL.md 为准**，且这种冲突本身视为缺陷。
 """
+
 from __future__ import annotations
 
 import threading
@@ -37,56 +38,109 @@ def last_stage_defs_error() -> str | None:
     """返回最近一次阶段契约解析失败的原因（供 hook meta / doctor 诊断）。"""
     return getattr(_LAST_LOAD_ERROR, "value", None)
 
+
 #: 内置降级表 = 9 份 SKILL.md 的逐字段镜像。任何字段改动都必须同步这里，
 #: 否则 `verify_stage_defs()` / doctor / 单测会立刻报漂移。
 #: requirements 语法：`artifact.md` 或 `artifact.md:approved`。
 FALLBACK_STAGE_DEFS: tuple[dict[str, Any], ...] = (
     {
-        "id": "S0A", "command": "/project-init", "slug": "project-init",
-        "title": "项目初始化", "requires": (), "produces": ("repo-profile.md", "AGENTS.md"),
-        "human_gate": None, "next": "S0B", "max_context_tokens": 3000,
+        "id": "S0A",
+        "command": "/project-init",
+        "slug": "project-init",
+        "title": "项目初始化",
+        "requires": (),
+        "produces": ("repo-profile.md", "AGENTS.md"),
+        "human_gate": None,
+        "next": "S0B",
+        "max_context_tokens": 3000,
     },
     {
-        "id": "S0B", "command": "/domain-input", "slug": "domain-input",
-        "title": "领域知识输入", "requires": ("AGENTS.md",), "produces": ("domain.md", "index.md"),
-        "human_gate": None, "next": "S1", "max_context_tokens": 2500,
+        "id": "S0B",
+        "command": "/domain-input",
+        "slug": "domain-input",
+        "title": "领域知识输入",
+        "requires": ("AGENTS.md",),
+        "produces": ("domain.md", "index.md"),
+        "human_gate": None,
+        "next": "S1",
+        "max_context_tokens": 2500,
     },
     {
-        "id": "S1", "command": "/prd-input", "slug": "prd-input",
-        "title": "PRD 输入结构化", "requires": (), "produces": ("prd.md",),
-        "human_gate": None, "next": "S2", "max_context_tokens": 3000,
+        "id": "S1",
+        "command": "/prd-input",
+        "slug": "prd-input",
+        "title": "PRD 输入结构化",
+        "requires": (),
+        "produces": ("prd.md",),
+        "human_gate": None,
+        "next": "S2",
+        "max_context_tokens": 3000,
     },
     {
-        "id": "S2", "command": "/explore", "slug": "explore",
-        "title": "代码探索", "requires": ("prd.md",), "produces": ("exploration.md",),
-        "human_gate": None, "next": "S3", "max_context_tokens": 3000,
+        "id": "S2",
+        "command": "/explore",
+        "slug": "explore",
+        "title": "代码探索",
+        "requires": ("prd.md",),
+        "produces": ("exploration.md",),
+        "human_gate": None,
+        "next": "S3",
+        "max_context_tokens": 3000,
     },
     {
-        "id": "S3", "command": "/tech-design", "slug": "tech-design",
-        "title": "技术方案", "requires": ("exploration.md",), "produces": ("design.md",),
-        "human_gate": None, "next": "S4", "max_context_tokens": 3000,
+        "id": "S3",
+        "command": "/tech-design",
+        "slug": "tech-design",
+        "title": "技术方案",
+        "requires": ("exploration.md",),
+        "produces": ("design.md",),
+        "human_gate": None,
+        "next": "S4",
+        "max_context_tokens": 3000,
     },
     {
-        "id": "S4", "command": "/plan-task", "slug": "plan-task",
-        "title": "任务拆解", "requires": ("design.md:approved",), "produces": ("tasks.md",),
-        "human_gate": "design", "next": "S5", "max_context_tokens": 2500,
+        "id": "S4",
+        "command": "/plan-task",
+        "slug": "plan-task",
+        "title": "任务拆解",
+        "requires": ("design.md:approved",),
+        "produces": ("tasks.md",),
+        "human_gate": "design",
+        "next": "S5",
+        "max_context_tokens": 2500,
     },
     {
-        "id": "S5", "command": "/add", "slug": "add",
-        "title": "TDD 实现", "requires": ("tasks.md",),
+        "id": "S5",
+        "command": "/add",
+        "slug": "add",
+        "title": "TDD 实现",
+        "requires": ("tasks.md",),
         "produces": ("tdd-plan.md", "tdd-report.md"),
-        "human_gate": None, "next": "S6", "max_context_tokens": 2000,
+        "human_gate": None,
+        "next": "S6",
+        "max_context_tokens": 2000,
     },
     {
-        "id": "S6", "command": "/qa-validate", "slug": "qa-validate",
-        "title": "质量验证", "requires": ("tdd-report.md:approved",), "produces": ("qa-report.md",),
-        "human_gate": None, "next": "S7", "max_context_tokens": 1500,
+        "id": "S6",
+        "command": "/qa-validate",
+        "slug": "qa-validate",
+        "title": "质量验证",
+        "requires": ("tdd-report.md:approved",),
+        "produces": ("qa-report.md",),
+        "human_gate": None,
+        "next": "S7",
+        "max_context_tokens": 1500,
     },
     {
-        "id": "S7", "command": "/archive", "slug": "archive",
-        "title": "归档与规则回灌", "requires": ("qa-report.md:approved",),
+        "id": "S7",
+        "command": "/archive",
+        "slug": "archive",
+        "title": "归档与规则回灌",
+        "requires": ("qa-report.md:approved",),
         "produces": ("archive-record.md", "index.md"),
-        "human_gate": None, "next": None, "max_context_tokens": 2500,
+        "human_gate": None,
+        "next": None,
+        "max_context_tokens": 2500,
     },
 )
 
@@ -203,10 +257,7 @@ def load_stage_defs(settings: Any, *, strict: bool = False) -> dict[str, dict[st
             defs[key] = {"obj": stage, "def": defn}
     if defs:
         return defs
-    return {
-        item["command"]: {"obj": None, "def": dict(item)}
-        for item in FALLBACK_STAGE_DEFS
-    }
+    return {item["command"]: {"obj": None, "def": dict(item)} for item in FALLBACK_STAGE_DEFS}
 
 
 def _build_stage_object(defn: Mapping[str, Any]) -> Any | None:
@@ -313,8 +364,15 @@ def next_command(defs_by_id: Mapping[str, Mapping[str, Any]], stage_id: str | No
 # ---------------------------------------------------------------------- #
 #: 参与逐字段比对的 Stage 契约字段；顺序即报告顺序。
 _COMPARE_FIELDS: tuple[str, ...] = (
-    "id", "command", "slug", "title", "requires", "produces",
-    "human_gate", "next", "max_context_tokens",
+    "id",
+    "command",
+    "slug",
+    "title",
+    "requires",
+    "produces",
+    "human_gate",
+    "next",
+    "max_context_tokens",
 )
 
 
@@ -358,32 +416,33 @@ def verify_stage_defs(
         result["error"] = f"{type(exc).__name__}: {exc}"
         return result
 
-    authoritative = {
-        defn["command"]: defn
-        for defn in (_def_from_stage(stage) for stage in stages.values())
-    }
+    authoritative = {defn["command"]: defn for defn in (_def_from_stage(stage) for stage in stages.values())}
     mirrored = {str(item.get("command") or ""): dict(item) for item in table}
     result["checked"] = len(authoritative)
 
     for command in sorted(set(authoritative) | set(mirrored)):
         real, mirror = authoritative.get(command), mirrored.get(command)
         if real is None or mirror is None:
-            result["drift"].append({
-                "command": command,
-                "field": "<stage>",
-                "fallback": "存在" if mirror else "缺失",
-                "authoritative": "存在" if real else "缺失",
-            })
+            result["drift"].append(
+                {
+                    "command": command,
+                    "field": "<stage>",
+                    "fallback": "存在" if mirror else "缺失",
+                    "authoritative": "存在" if real else "缺失",
+                }
+            )
             continue
         for field in _COMPARE_FIELDS:
             expected = _norm_value(field, real.get(field))
             actual = _norm_value(field, mirror.get(field))
             if expected != actual:
-                result["drift"].append({
-                    "command": command,
-                    "field": field,
-                    "fallback": actual,
-                    "authoritative": expected,
-                })
+                result["drift"].append(
+                    {
+                        "command": command,
+                        "field": field,
+                        "fallback": actual,
+                        "authoritative": expected,
+                    }
+                )
     result["ok"] = not result["drift"] and not result["error"]
     return result

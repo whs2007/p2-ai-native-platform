@@ -10,9 +10,11 @@ v3.0 用 `JobStore` 管理状态，每次迁移校验合法性并落盘 history�
 - `job_id` 校验防路径穿越；状态文件在 POSIX 上收紧到 0600；
 - `IllegalJobTransition` 纳入 SpecflowError 体系，CLI 统一处理退出码。
 """
+
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
@@ -23,6 +25,23 @@ from typing import Any
 
 from specflow.errors import SpecflowError
 from specflow.util import atomic_write_text, now_iso
+
+log = logging.getLogger(__name__)
+
+
+def _emit_safely(audit: Any, **kwargs: Any) -> None:
+    """写作业审计；失败只告警，不把「已完成的迁移」报成失败。
+
+    状态迁移在拿到文件锁后已经落盘，此时抛异常会让调用方以为迁移没发生，
+    重试又会撞上 IllegalJobTransition——比丢一条审计更糟。所以这里降级为告警 + 日志。
+    """
+    if audit is None:
+        return
+    try:
+        audit.emit(**kwargs)
+    except SpecflowError as exc:
+        log.error("作业审计写入失败（状态已变更，审计缺失）：%s", exc)
+
 
 __all__ = ["TERMINAL_STATES", "TRANSITIONS", "IllegalJobTransition", "JobRecord", "JobStore"]
 
@@ -146,7 +165,9 @@ class JobStore:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise KeyError(f"作业不存在：{job_id}") from exc
-        return JobRecord(**{key: value for key, value in data.items() if key in JobRecord.__dataclass_fields__})
+        return JobRecord(
+            **{key: value for key, value in data.items() if key in JobRecord.__dataclass_fields__}
+        )
 
     def create(
         self,
@@ -200,7 +221,8 @@ class JobStore:
             record.history.append({"from": previous, "to": to, "at": record.updated_at, "by": by})
             self._save(record)
         if audit is not None:
-            audit.emit(
+            _emit_safely(
+                audit,
                 action="job.transition",
                 outcome="ok" if to != FAILED else "error",
                 actor=by,
@@ -233,7 +255,9 @@ class JobStore:
         except (TypeError, ValueError):
             return record
         if elapsed > record.timeout_s:
-            return self.transition(job_id, TIMED_OUT, by="watchdog", reason=f"超过 {record.timeout_s}s", audit=audit)
+            return self.transition(
+                job_id, TIMED_OUT, by="watchdog", reason=f"超过 {record.timeout_s}s", audit=audit
+            )
         return record
 
     def replay(
@@ -264,7 +288,8 @@ class JobStore:
             replay_of=original.job_id,
         )
         if audit is not None:
-            audit.emit(
+            _emit_safely(
+                audit,
                 action="job.replay",
                 resource=original.run_id,
                 detail={"source_job_id": original.job_id, "new_job_id": created.job_id},

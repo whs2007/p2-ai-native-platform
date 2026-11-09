@@ -1,4 +1,5 @@
 """ArtifactStore：版本 / 备份 / 回滚 / 原子写 / hash 一致性（docs/07 §4.2、AC-10）。"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -192,7 +193,9 @@ def test_appendix_parsing(tmp_path: Path) -> None:
     )
     assert broken.appendix() is None
 
-    no_appendix = store.save("prd.md", "## 1 背景\n\n无。\n", stage="S1", meta={"source": {"type": "file", "ref": "x"}})
+    no_appendix = store.save(
+        "prd.md", "## 1 背景\n\n无。\n", stage="S1", meta={"source": {"type": "file", "ref": "x"}}
+    )
     assert no_appendix.appendix() is None
 
 

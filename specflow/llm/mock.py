@@ -6,6 +6,7 @@
 - 返回深拷贝，调用方修改结果不会污染预置数据；
 - 无网络、无 sleep、耗时恒为 0ms，保证测试与离线演示 100% 确定。
 """
+
 from __future__ import annotations
 
 import copy
@@ -31,9 +32,7 @@ def resolve_response(
     table = responses or mock_data.RESPONSES
     if scenario not in table:
         available = "、".join(sorted(str(key) for key in table))
-        raise UsageError(
-            f"mock LLM 缺少 scenario：{scenario!r}（{source} 已登记：{available or '无'}）"
-        )
+        raise UsageError(f"mock LLM 缺少 scenario：{scenario!r}（{source} 已登记：{available or '无'}）")
     entries = table[scenario]
     if not isinstance(entries, Mapping) or not entries:
         raise UsageError(f"mock LLM 的 scenario {scenario!r} 没有可用响应")
@@ -46,10 +45,7 @@ def resolve_response(
         key = next(iter(entries))
     else:
         rounds = "、".join(sorted(str(item) for item in entries))
-        raise UsageError(
-            f"mock LLM 的 scenario {scenario!r} 没有 round={round_no} 的响应"
-            f"（可选：{rounds}）"
-        )
+        raise UsageError(f"mock LLM 的 scenario {scenario!r} 没有 round={round_no} 的响应（可选：{rounds}）")
     data = entries[key]
     if not isinstance(data, dict):
         raise UsageError(f"mock LLM 的 {scenario}[{key!r}] 必须是 JSON 对象")
@@ -92,8 +88,7 @@ class MockLLM:
             errors = validate_payload(data, schema, source=f"mock:{scenario}[{key!r}]")
             if errors:
                 raise UsageError(
-                    f"mock 数据 {scenario}[{key!r}] 不符合给定 JSON Schema："
-                    + "；".join(errors[:8])
+                    f"mock 数据 {scenario}[{key!r}] 不符合给定 JSON Schema：" + "；".join(errors[:8])
                 )
         text = json.dumps(data, ensure_ascii=False, sort_keys=True)
         usage = build_usage(messages, text)

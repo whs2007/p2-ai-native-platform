@@ -3,15 +3,21 @@
 字段与 07 §3.1 完全一致；所有写入走 `util.dump_json`（tmp + os.replace 原子替换）。
 `StateStore` 的变更类方法会顺手落盘（hooks 里直接调用后不再单独 save 也能持久化）。
 """
+
 from __future__ import annotations
 
+import json
+import os
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from specflow.errors import IllegalTransition
-from specflow.util import dump_json, load_json, now_iso
+from specflow.observability import log_event
+from specflow.util import dump_json, now_iso
 
 #: 阶段顺序（S0A < S0B < S1 < ... < S7），用于 `advance` 的「只进不退」语义
 STAGE_ORDER: tuple[str, ...] = ("S0A", "S0B", "S1", "S2", "S3", "S4", "S5", "S6", "S7")
@@ -188,9 +194,7 @@ class State:
         note: str | None = None,
     ) -> State:
         if status not in GATE_STATUSES:
-            raise IllegalTransition(
-                f"非法的人门状态：{status!r}（可选：{'/'.join(GATE_STATUSES)}）"
-            )
+            raise IllegalTransition(f"非法的人门状态：{status!r}（可选：{'/'.join(GATE_STATUSES)}）")
         previous = (self.gates or {}).get(name)
         round_no = previous.round if isinstance(previous, GateState) else 0
         # 打回后重新批准 → 审批轮次 +1（07 §3.1 的 gate.round 语义）
@@ -249,19 +253,60 @@ class StateStore:
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
         self._state: State | None = None
+        #: 上一次 `load()` 若发现损坏并隔离，这里记录隔离文件路径（供 doctor/演练断言）
+        self.last_recovery: Path | None = None
 
     # ------------------------------------------------------------------ #
     # 读写
     # ------------------------------------------------------------------ #
     def load(self) -> State:
         if self.path.is_file():
-            data = load_json(self.path, None)
-            state = State.from_dict(data if isinstance(data, Mapping) else {})
+            payload, quarantine = self._read_or_quarantine()
+            self.last_recovery = quarantine
+            state = State.from_dict(payload)
         else:
             state = State(owner="specflow-user", updated_at=now_iso())
             dump_json(self.path, state.to_dict())
         self._state = state
         return state
+
+    # ------------------------------------------------------------------ #
+    # 损坏隔离：宁可留下现场，也不能把进度静默清零
+    # ------------------------------------------------------------------ #
+    def _read_or_quarantine(self) -> tuple[dict[str, Any], Path | None]:
+        """读取 state.json；无法安全解析时隔离原文件并返回空状态。
+
+        为什么不是直接抛错：`state.json` 是每条命令都要读的热路径，
+        抛错会让 `status`/`doctor` 这类只诊断的命令也一起不可用。
+        所以采用「隔离 + 显式告警 + 空白启动」，现场留在
+        `<state>.corrupt-<ts>`，可人工修复后再改回来。
+        """
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
+            return {}, self._quarantine(f"JSON 解析失败：{exc}")
+        if not isinstance(raw, Mapping):
+            return {}, self._quarantine(f"顶层结构应为对象，实际为 {type(raw).__name__}")
+        return dict(raw), None
+
+    def _quarantine(self, reason: str) -> Path:
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
+        target = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
+        suffix = 0
+        while target.exists():
+            suffix += 1
+            target = self.path.with_name(f"{self.path.name}.corrupt-{stamp}-{suffix}")
+        try:
+            os.replace(self.path, target)
+        except OSError:
+            target = self.path
+        message = (
+            f"state.json 已损坏并被隔离（{reason}）。原文件：{target}；"
+            "本次从空白状态启动，进度需人工从 .spec/backup/ 或隔离文件恢复。"
+        )
+        print(f"[warn] {message}", file=sys.stderr)
+        log_event("state.corrupt", level="warning", reason=reason, quarantined=str(target))
+        return target
 
     def save(self, state: State) -> None:
         if not isinstance(state, State):
@@ -290,8 +335,12 @@ class StateStore:
         hash: str,
         status: str,
         stage: str | None = None,
+        *,
+        approved_by: str | None = None,
     ) -> State:
-        return self._mutate(lambda state: state.record_artifact(name, version, hash, status, stage))
+        return self._mutate(
+            lambda state: state.record_artifact(name, version, hash, status, stage, approved_by=approved_by)
+        )
 
     def record_gate(
         self,

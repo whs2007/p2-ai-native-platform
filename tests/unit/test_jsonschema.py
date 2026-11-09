@@ -1,4 +1,5 @@
 """轻量 JSON Schema 校验单元测试（docs/07 §2.4）。"""
+
 from __future__ import annotations
 
 import pytest

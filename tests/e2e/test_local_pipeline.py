@@ -3,6 +3,7 @@
 这是与 mock 演示并列的第二条可演示路径：LLM 仍用离线 mock 保证确定性，
 但所有平台证据都来自真实执行，而不是查表返回的假数据。
 """
+
 from __future__ import annotations
 
 import os
@@ -16,16 +17,27 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_local_demo_end_to_end(tmp_path: Path) -> None:
     workdir = tmp_path / "demo-repo"
     env = os.environ.copy()
-    env.update({
-        "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
-        "SPECFLOW_ORG_DIR": str(tmp_path / "org"),
-        "LLM_MODE": "mock",
-        "SPECFLOW_OWNER": "lin.xu",
-        "PYTHONIOENCODING": "utf-8",
-    })
+    env.update(
+        {
+            "PYTHONPATH": str(ROOT) + os.pathsep + env.get("PYTHONPATH", ""),
+            "SPECFLOW_ORG_DIR": str(tmp_path / "org"),
+            "LLM_MODE": "mock",
+            "SPECFLOW_OWNER": "lin.xu",
+            "PYTHONIOENCODING": "utf-8",
+        }
+    )
     proc = subprocess.run(
-        [sys.executable, "scripts/demo.py", "--mode", "mock", "--platform", "local",
-         "--reset", "--workdir", str(workdir)],
+        [
+            sys.executable,
+            "scripts/demo.py",
+            "--mode",
+            "mock",
+            "--platform",
+            "local",
+            "--reset",
+            "--workdir",
+            str(workdir),
+        ],
         cwd=str(ROOT),
         env=env,
         capture_output=True,

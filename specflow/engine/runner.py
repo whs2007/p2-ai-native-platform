@@ -3,6 +3,7 @@
 契约见 docs/07 §5.10 / §6。所有 LLM 输出先按 specflow.output_schemas 校验；
 失败不写产物、不推进状态（docs/07 §7）。
 """
+
 from __future__ import annotations
 
 import json
@@ -10,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +35,7 @@ from specflow.errors import (
     UsageError,
 )
 from specflow.llm.base import LLMClient
+from specflow.observability import TraceSpan, get_registry, log_event, record_stage_event
 from specflow.output_schemas import OUTPUT_SCHEMAS
 from specflow.platforms.base import PlatformAdapter
 from specflow.util import (
@@ -75,6 +78,27 @@ _LANG_BY_SUFFIX = {
 }
 _SKIP_ARTIFACT_NAMES = {"AGENTS.md", "domain.md", "index.md", "README.md"}
 
+#: 阶段结果 → 进程退出码（与 docs/04 的退出码契约一致）
+_EXIT_CODES: dict[str, int] = {"ok": 0, "failed": 1, "blocked": 2, "needs_human": 3}
+
+
+def _failure_kind(exc: BaseException) -> str:
+    """把异常映射为可聚合的结果标签；判断顺序敏感（子类要先判）。"""
+    if isinstance(exc, GateBlocked):
+        return "blocked"
+    if isinstance(exc, NeedsHuman):
+        return "needs_human"
+    return "failed"
+
+
+def _reason_key(reason: str) -> str:
+    """门控原因归一化：`design.md:status=draft(需 approved)` → `design.md:status`。
+
+    具体状态值不进 label，否则基数会随产物状态无限增长（Prometheus 常见事故）。
+    """
+    head = reason.split("=", 1)[0]
+    return head.split("(", 1)[0].strip() or "unknown"
+
 
 @dataclass
 class RunResult:
@@ -115,34 +139,107 @@ class StageRunner:
         self.state = self.state_store.load()
         self._trace_path = self.settings.traces_dir / f"stage-{slug}-{today_stamp()}.jsonl"
         self._trace(stage, "start", status="running", data={"args": dict(args)})
+        started = time.perf_counter()
+        # span 只用于结构化日志关联，不参与门控/状态机；异常照常向上抛
+        with TraceSpan(f"stage:{stage.id}", {"stage": stage.id, "command": stage.command}):
+            try:
+                self._precheck(stage)
+                self.state.clear_gate_failures(slug)
+                handler = getattr(self, f"_run_{slug.replace('-', '_')}", None)
+                if handler is None:
+                    raise UsageError(f"阶段 {stage.command} 尚未实现执行器")
+                result = handler(stage, dict(args))
+                self.state.last_command = stage.command
+                self.state.updated_at = now_iso()
+                self.state_store.save(self.state)
+                self._trace(stage, "done", status="ok", data={"artifacts": result.artifacts})
+                self._observe(stage, "ok", started)
+                return result
+            except SpecflowError as exc:
+                self.state.last_command = stage.command
+                self.state.updated_at = now_iso()
+                self.state_store.save(self.state)
+                self._trace(stage, "error", status="error", data={"error": exc.message})
+                self._observe(stage, _failure_kind(exc), started, exc)
+                raise
+            except Exception as exc:
+                self.state.last_command = stage.command
+                self.state.updated_at = now_iso()
+                self.state_store.save(self.state)
+                detail = f"{type(exc).__name__}: {exc}"
+                self._trace(stage, "error", status="error", data={"error": detail})
+                self._observe(stage, "failed", started, exc)
+                raise UsageError(
+                    f"{stage.command} 执行失败（{detail}）。",
+                    hint="常见原因：LLM 输出缺少必需字段；设置 SPECFLOW_DEBUG=1 查看上游日志。",
+                ) from exc
+
+    # ------------------------------------------------------------------ #
+    # 可观测性（旁路：任何异常都不得影响主流程）
+    # ------------------------------------------------------------------ #
+    def _observe(
+        self,
+        stage: Stage,
+        result: str,
+        started: float,
+        exc: BaseException | None = None,
+    ) -> None:
+        """记录阶段指标、事件流与结构化日志。
+
+        `result` ∈ ok / failed / blocked / needs_human，与退出码 0/1/2/3 一一对应。
+        """
+        if not self.settings.metrics_enabled:
+            return
+        elapsed = time.perf_counter() - started
+        exit_code = _EXIT_CODES.get(result, 1)
+        failure = getattr(exc, "message", None) or (str(exc) if exc else None)
+        # TDD 轮次由 state.rounds 维护（S5 写入），供「3 轮内收敛」SLO 使用
+        rounds = int((getattr(self.state, "rounds", None) or {}).get(stage.id, 1))
         try:
-            self._precheck(stage)
-            self.state.clear_gate_failures(slug)
-            handler = getattr(self, f"_run_{slug.replace('-', '_')}", None)
-            if handler is None:
-                raise UsageError(f"阶段 {stage.command} 尚未实现执行器")
-            result = handler(stage, dict(args))
-            self.state.last_command = stage.command
-            self.state.updated_at = now_iso()
-            self.state_store.save(self.state)
-            self._trace(stage, "done", status="ok", data={"artifacts": result.artifacts})
-            return result
-        except SpecflowError as exc:
-            self.state.last_command = stage.command
-            self.state.updated_at = now_iso()
-            self.state_store.save(self.state)
-            self._trace(stage, "error", status="error", data={"error": exc.message})
-            raise
-        except Exception as exc:
-            self.state.last_command = stage.command
-            self.state.updated_at = now_iso()
-            self.state_store.save(self.state)
-            detail = f"{type(exc).__name__}: {exc}"
-            self._trace(stage, "error", status="error", data={"error": detail})
-            raise UsageError(
-                f"{stage.command} 执行失败（{detail}）。",
-                hint="常见原因：LLM 输出缺少必需字段；设置 SPECFLOW_DEBUG=1 查看上游日志。",
-            ) from exc
+            registry = get_registry()
+            registry.counter(
+                "specflow_stage_total",
+                "阶段执行次数（按阶段与结果）",
+                ("stage", "command", "result"),
+            ).inc(stage=stage.id, command=stage.command, result=result)
+            registry.histogram(
+                "specflow_stage_duration_seconds",
+                "阶段执行耗时（秒）",
+                ("stage", "result"),
+            ).observe(elapsed, stage=stage.id, result=result)
+            for reason in list(getattr(exc, "reasons", []) or [])[:5]:
+                registry.counter(
+                    "specflow_gate_rejection_total",
+                    "门控拒绝原因分布（原因已归一化，去除具体状态值）",
+                    ("stage", "reason"),
+                ).inc(stage=stage.id, reason=_reason_key(str(reason)))
+            registry.gauge("specflow_stage_last_duration_seconds", "最近一次阶段耗时（秒）", ("stage",)).set(
+                elapsed, stage=stage.id
+            )
+            record_stage_event(
+                self.settings,
+                stage=stage.id,
+                command=stage.command,
+                result=result,
+                duration_ms=elapsed * 1000,
+                exit_code=exit_code,
+                gate_failures=int((self.state.gate_failures or {}).get(stage.slug, 0)),
+                rounds=rounds,
+                error=failure,
+            )
+            log_event(
+                "stage.finish",
+                settings=self.settings,
+                level="info" if result == "ok" else "warning",
+                stage=stage.id,
+                command=stage.command,
+                result=result,
+                exit_code=exit_code,
+                duration_ms=round(elapsed * 1000, 3),
+                error=failure,
+            )
+        except Exception:  # pragma: no cover - 观测是旁路，绝不允许打断主流程
+            pass
 
     # ------------------------------------------------------------------ #
     # 门控
@@ -252,7 +349,11 @@ class StageRunner:
             )
         self.indexer.register_artifact(artifact)
         self.state.record_artifact(
-            name, artifact.version, artifact.hash, artifact.status, stage.id,
+            name,
+            artifact.version,
+            artifact.hash,
+            artifact.status,
+            stage.id,
             approved_by=str(artifact.meta.get("approved_by") or ""),
         )
         return artifact
@@ -320,9 +421,7 @@ class StageRunner:
         context["rules"] = list(context.get("rules") or [])[:10]
         if size(context) <= budget:
             return context
-        context["domain"], _ = truncate_by_tokens(
-            str(context.get("domain") or ""), max(1, budget // 4)
-        )
+        context["domain"], _ = truncate_by_tokens(str(context.get("domain") or ""), max(1, budget // 4))
         if size(context) <= budget:
             return context
         context["upstream"] = []
@@ -346,8 +445,9 @@ class StageRunner:
         except SpecflowError:
             pass
 
-    def _trace(self, stage: Stage, step: str, *, status: str = "ok",
-               data: Mapping[str, Any] | None = None) -> None:
+    def _trace(
+        self, stage: Stage, step: str, *, status: str = "ok", data: Mapping[str, Any] | None = None
+    ) -> None:
         if self._trace_path is None:
             return
         append_jsonl(
@@ -371,7 +471,9 @@ class StageRunner:
             stage,
             "repo-profile.md",
             profile_body,
-            meta={"summary": f"{profile['language']} / {profile['package_manager']} / {profile['test_command']}"},
+            meta={
+                "summary": f"{profile['language']} / {profile['package_manager']} / {profile['test_command']}"
+            },
         )
         agents_path = self.settings.project_dir / "AGENTS.md"
         self._write_agents_md(agents_path, profile)
@@ -452,11 +554,7 @@ class StageRunner:
         ]
         conventions = [name for name in convention_candidates if (root / name).exists()]
         key_dirs = sorted(
-            {
-                path.parts[len(root.parts)]
-                for path in files
-                if len(path.parts) > len(root.parts) + 1
-            }
+            {path.parts[len(root.parts)] for path in files if len(path.parts) > len(root.parts) + 1}
         )[:6]
 
         commands = [
@@ -527,7 +625,9 @@ class StageRunner:
             ]
         history = self._extract_section_lines(existing, "## 5.", None)
         version = self._bump_patch(self._parse_agents_version(existing))
-        command_rows = "\n".join(f"| {item['purpose']} | `{item['command']}` |" for item in profile["commands"])
+        command_rows = "\n".join(
+            f"| {item['purpose']} | `{item['command']}` |" for item in profile["commands"]
+        )
         lines = [
             f"# AGENTS.md — {self.settings.project_dir.name} 基线规则",
             "",
@@ -635,14 +735,20 @@ class StageRunner:
         data = self._llm_json(stage, "domain-input", context)
         sections = [
             ("1 业务域全景", str(data["domain"])),
-            ("2 核心规则", self._md_table(
-                ["#", "规则", "反例（违反即错）"],
-                [[item["id"], item["rule"], item["counterexample"]] for item in data["rules"]],
-            )),
-            ("3 术语表", self._md_table(
-                ["术语", "含义", "易混项"],
-                [[item["term"], item["meaning"], item["confusable"]] for item in data["terms"]],
-            )),
+            (
+                "2 核心规则",
+                self._md_table(
+                    ["#", "规则", "反例（违反即错）"],
+                    [[item["id"], item["rule"], item["counterexample"]] for item in data["rules"]],
+                ),
+            ),
+            (
+                "3 术语表",
+                self._md_table(
+                    ["术语", "含义", "易混项"],
+                    [[item["term"], item["meaning"], item["confusable"]] for item in data["terms"]],
+                ),
+            ),
             ("4 边界与禁区", "\n".join(f"- {item}" for item in data.get("boundaries", [])) or "- （无）"),
         ]
         body = self._join(sections, {"source": source_ref, **data})
@@ -666,12 +772,8 @@ class StageRunner:
     # ------------------------------------------------------------------ #
     def _run_prd_input(self, stage: Stage, args: dict[str, Any]) -> RunResult:
         doc_id = args.get("doc")
-        if doc_id and (
-            not re.fullmatch(r"[A-Za-z0-9._-]+", str(doc_id)) or ".." in str(doc_id)
-        ):
-            raise UsageError(
-                f"非法 doc_id：{doc_id!r}（只允许字母数字、点、下划线、连字符，且不允许 ..）"
-            )
+        if doc_id and (not re.fullmatch(r"[A-Za-z0-9._-]+", str(doc_id)) or ".." in str(doc_id)):
+            raise UsageError(f"非法 doc_id：{doc_id!r}（只允许字母数字、点、下划线、连字符，且不允许 ..）")
         source_meta: dict[str, Any]
         if doc_id:
             claim = self.platform.docs_claim(doc_id, self.settings.owner)
@@ -711,7 +813,9 @@ class StageRunner:
             source_text = read_text(path)
             source_meta = {"type": "file", "ref": rel_posix(path, self.settings.project_dir)}
         if not source_text.lstrip("\ufeff").strip():
-            raise UsageError(f"PRD 输入为空：{source_meta.get('ref') or source_meta.get('doc_id') or 'unknown'}")
+            raise UsageError(
+                f"PRD 输入为空：{source_meta.get('ref') or source_meta.get('doc_id') or 'unknown'}"
+            )
         source_text, truncated = truncate_by_tokens(source_text, 8000)
         context = self._stage_context(
             stage,
@@ -720,18 +824,24 @@ class StageRunner:
         data = self._llm_json(stage, "prd-input", context)
         sections = [
             ("1 背景", str(data["background"])),
-            ("2 需求条目", self._md_table(
-                ["编号", "标题", "描述", "验收标准"],
-                [
-                    [item["id"], item["title"], item["desc"], "；".join(item["acceptance"])]
+            (
+                "2 需求条目",
+                self._md_table(
+                    ["编号", "标题", "描述", "验收标准"],
+                    [
+                        [item["id"], item["title"], item["desc"], "；".join(item["acceptance"])]
+                        for item in data["requirements"]
+                    ],
+                ),
+            ),
+            (
+                "3 验收标准",
+                "\n".join(
+                    f"- {item['id']}：{acceptance}"
                     for item in data["requirements"]
-                ],
-            )),
-            ("3 验收标准", "\n".join(
-                f"- {item['id']}：{acceptance}"
-                for item in data["requirements"]
-                for acceptance in item["acceptance"]
-            )),
+                    for acceptance in item["acceptance"]
+                ),
+            ),
             ("4 范围外", "\n".join(f"- {item}" for item in data.get("out_of_scope", [])) or "- （无）"),
         ]
         appendix = {"title": data["title"], "requirements": data["requirements"]}
@@ -772,15 +882,21 @@ class StageRunner:
         )
         data = self._llm_json(stage, "explore", context)
         sections = [
-            ("1 受影响模块", self._md_table(
-                ["路径", "职责"],
-                [[item["path"], item["purpose"]] for item in data["modules"]],
-            )),
+            (
+                "1 受影响模块",
+                self._md_table(
+                    ["路径", "职责"],
+                    [[item["path"], item["purpose"]] for item in data["modules"]],
+                ),
+            ),
             ("2 现有约束", "\n".join(f"- {item}" for item in data.get("constraints", [])) or "- （无）"),
-            ("3 未知项", self._md_table(
-                ["未知项", "状态"],
-                [[item["item"], item["status"]] for item in data["unknowns"]],
-            )),
+            (
+                "3 未知项",
+                self._md_table(
+                    ["未知项", "状态"],
+                    [[item["item"], item["status"]] for item in data["unknowns"]],
+                ),
+            ),
         ]
         appendix = {
             "modules": data["modules"],
@@ -824,25 +940,37 @@ class StageRunner:
         )
         data = self._llm_json(stage, "tech-design", context)
         sections = [
-            ("1 选型对比", self._md_table(
-                ["方案", "优点", "代价"],
-                [[item["name"], item["pros"], item["cons"]] for item in data["options"]],
-            )),
-            ("2 模块改动", self._md_table(
-                ["文件", "改动"],
-                [[item["path"], item["change"]] for item in data["changes"]],
-            )),
-            ("3 接口变更", self._md_table(
-                ["接口", "说明"],
-                [[item["name"], item["detail"]] for item in (data.get("interfaces") or [])],
-            )),
-            ("4 风险与回滚", self._md_table(
-                ["#", "风险", "缓解", "回滚"],
-                [
-                    [item["id"], item["desc"], item["mitigation"], item["rollback"]]
-                    for item in data["risks"]
-                ],
-            )),
+            (
+                "1 选型对比",
+                self._md_table(
+                    ["方案", "优点", "代价"],
+                    [[item["name"], item["pros"], item["cons"]] for item in data["options"]],
+                ),
+            ),
+            (
+                "2 模块改动",
+                self._md_table(
+                    ["文件", "改动"],
+                    [[item["path"], item["change"]] for item in data["changes"]],
+                ),
+            ),
+            (
+                "3 接口变更",
+                self._md_table(
+                    ["接口", "说明"],
+                    [[item["name"], item["detail"]] for item in (data.get("interfaces") or [])],
+                ),
+            ),
+            (
+                "4 风险与回滚",
+                self._md_table(
+                    ["#", "风险", "缓解", "回滚"],
+                    [
+                        [item["id"], item["desc"], item["mitigation"], item["rollback"]]
+                        for item in data["risks"]
+                    ],
+                ),
+            ),
         ]
         appendix = {
             "gate": "design",
@@ -913,20 +1041,23 @@ class StageRunner:
             action = "新建" if info["created"] else ("切换" if info["switched"] else "已在该分支")
             branch_note = f"git 分支：{branch}（{action}）"
         sections = [
-            ("1 任务表", self._md_table(
-                ["任务", "标题", "文件范围", "测试先行", "预估", "验收点"],
-                [
+            (
+                "1 任务表",
+                self._md_table(
+                    ["任务", "标题", "文件范围", "测试先行", "预估", "验收点"],
                     [
-                        task["id"],
-                        task["title"],
-                        "、".join(f"`{item}`" for item in task["files"]),
-                        "是" if task["test_first"] else "否",
-                        f"{task['estimate_h']}h",
-                        "；".join(task["acceptance"]),
-                    ]
-                    for task in data["tasks"]
-                ],
-            )),
+                        [
+                            task["id"],
+                            task["title"],
+                            "、".join(f"`{item}`" for item in task["files"]),
+                            "是" if task["test_first"] else "否",
+                            f"{task['estimate_h']}h",
+                            "；".join(task["acceptance"]),
+                        ]
+                        for task in data["tasks"]
+                    ],
+                ),
+            ),
             ("2 依赖顺序", "\n".join(f"- {item}" for item in data.get("order", [])) or "- 无"),
         ]
         appendix = {
@@ -951,7 +1082,9 @@ class StageRunner:
             stage.command,
             f"{stage.command} 完成：tasks.md（{len(data['tasks'])} 个任务，feature {feature_id}）。",
             artifacts=[artifact.name],
-            details={"notes": ([branch_note] if branch_note else []) + ['下一步：specflow run "/add --task T1"']},
+            details={
+                "notes": ([branch_note] if branch_note else []) + ['下一步：specflow run "/add --task T1"']
+            },
         )
 
     # ------------------------------------------------------------------ #
@@ -979,19 +1112,21 @@ class StageRunner:
             raise UsageError(f"存在多个任务（{ids}），请指定 --task T1 或 --all")
         design = self._load_optional("design.md")
         domain = self._load_optional("domain.md")  # domain 在仓库根，不在 artifacts；None 时 loop 自行降级
-        runner = TDDRunner(
-            self.settings, self.store, self.state_store, self.llm, self.indexer
-        )
+        runner = TDDRunner(self.settings, self.store, self.state_store, self.llm, self.indexer)
         outcomes = []
         for task in selected:
             outcome = runner.run_task(task, design=design, domain=domain)
             outcomes.append(outcome)
-            self._trace(stage, "tdd", status=outcome.verdict, data={"task": task["id"], "rounds": outcome.rounds})
+            self._trace(
+                stage, "tdd", status=outcome.verdict, data={"task": task["id"], "rounds": outcome.rounds}
+            )
 
         rounds = max((outcome.rounds for outcome in outcomes), default=1)
         needs_human = any(outcome.verdict == "needs_human" for outcome in outcomes)
-        verdict = "needs_human" if needs_human else (
-            "pass" if all(outcome.verdict == "pass" for outcome in outcomes) else "fail"
+        verdict = (
+            "needs_human"
+            if needs_human
+            else ("pass" if all(outcome.verdict == "pass" for outcome in outcomes) else "fail")
         )
         passed = sum(outcome.passed for outcome in outcomes)
         total = sum(outcome.total for outcome in outcomes)
@@ -1005,13 +1140,21 @@ class StageRunner:
                     f"{failure.get('action')}"
                 )
         sections = [
-            ("1 执行摘要", self._md_table(
-                ["任务", "轮次", "结论", "通过/总数"],
-                [
-                    [outcome.task_id, outcome.rounds, outcome.verdict, f"{outcome.passed}/{outcome.total}"]
-                    for outcome in outcomes
-                ],
-            )),
+            (
+                "1 执行摘要",
+                self._md_table(
+                    ["任务", "轮次", "结论", "通过/总数"],
+                    [
+                        [
+                            outcome.task_id,
+                            outcome.rounds,
+                            outcome.verdict,
+                            f"{outcome.passed}/{outcome.total}",
+                        ]
+                        for outcome in outcomes
+                    ],
+                ),
+            ),
             ("2 失败项", "\n".join(failure_lines) or "- 无"),
             ("3 最终测试结果", f"通过 {passed}/{total}；总轮次 {rounds}；结论 {verdict}"),
         ]
@@ -1086,7 +1229,9 @@ class StageRunner:
         if args.get("fixture"):
             platform = get_platform(self.settings.with_overrides(platform_fixture=str(args["fixture"])))
         elif self.settings.platform_fixture:
-            platform = get_platform(self.settings.with_overrides(platform_fixture=self.settings.platform_fixture))
+            platform = get_platform(
+                self.settings.with_overrides(platform_fixture=self.settings.platform_fixture)
+            )
 
         tasks_artifact = self._load_optional("tasks.md")
         tasks_appendix = tasks_artifact.appendix() or {} if tasks_artifact else {}
@@ -1205,13 +1350,17 @@ class StageRunner:
         data = self._llm_json(stage, "archive", context)
         sections = [
             ("1 变更摘要", str(data["summary"])),
-            ("2 候选回灌规则", self._md_table(
-                ["#", "规则", "来源", "判据", "反例"],
-                [
-                    [item["id"], item["text"], item["source"], item["criteria"], item["counterexample"]]
-                    for item in data["rules_proposed"]
-                ],
-            ) or "- （无候选规则）"),
+            (
+                "2 候选回灌规则",
+                self._md_table(
+                    ["#", "规则", "来源", "判据", "反例"],
+                    [
+                        [item["id"], item["text"], item["source"], item["criteria"], item["counterexample"]]
+                        for item in data["rules_proposed"]
+                    ],
+                )
+                or "- （无候选规则）",
+            ),
             ("3 复用条目", "\n".join(f"- {item}" for item in data.get("reusable", [])) or "- （无）"),
             ("4 变更清单", "\n".join(f"- {item}" for item in data.get("changes", [])) or "- （无）"),
         ]

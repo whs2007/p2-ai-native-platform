@@ -1,4 +1,5 @@
 """跨进程写锁：TTL / 抢占 / 第二写者拦截（docs/07 §4.5、docs/04 §8、AC-22）。"""
+
 from __future__ import annotations
 
 import json

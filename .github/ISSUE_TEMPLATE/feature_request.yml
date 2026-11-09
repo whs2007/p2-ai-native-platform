@@ -1,0 +1,43 @@
+name: 功能建议
+description: 提出新能力或改进（新平台适配、新门控规则、新指标等）
+title: "[feat] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 要解决的问题
+      description: 描述场景与痛点，不要直接跳到方案。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 如果涉及契约变更（产物字段、hook JSON、退出码），请说明兼容性影响。
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响面
+      multiple: true
+      options:
+        - 阶段定义 / SKILL.md
+        - 产物契约 / schema
+        - Hooks 规则
+        - 引擎 / 门控 / 状态机
+        - 平台适配层
+        - 企业级（审计 / RBAC / 弹性 / 作业）
+        - 可观测性 / SLO
+        - Web 控制台
+        - 文档 / 工程治理
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: 以及为什么没选它（这一步决定了建议是否值得落地）。
+    validations:
+      required: false

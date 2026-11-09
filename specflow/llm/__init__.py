@@ -1,4 +1,5 @@
 """LLM 适配层入口：`get_llm(settings)` + 测试注入点（docs/07 §5.7）。"""
+
 from __future__ import annotations
 
 from typing import Any

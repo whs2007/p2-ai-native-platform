@@ -4,6 +4,7 @@
 不得 import `engine.runner` / `hooks.manager`；对 `hooks.rules` 只在写入路径时需要，
 因此用延迟 import + 本地兜底，保证 T2 未就绪时本模块可单独测试。
 """
+
 from __future__ import annotations
 
 import json
@@ -131,13 +132,9 @@ def _local_scope_decision(rel: str, task: Mapping[str, Any], role: str) -> Scope
         )
     if role == "test_writer":
         if rel.startswith("src/") or (name.endswith(".py") and not name.startswith("test_")):
-            return ScopeDecision(
-                "deny", "C-02", f"test_writer 不得写实现文件：{rel}", rel
-            )
+            return ScopeDecision("deny", "C-02", f"test_writer 不得写实现文件：{rel}", rel)
         if not (name.endswith(".py") and name.startswith("test_")):
-            return ScopeDecision(
-                "deny", "C-02", f"test_writer 只能写测试文件（test_*.py）：{rel}", rel
-            )
+            return ScopeDecision("deny", "C-02", f"test_writer 只能写测试文件（test_*.py）：{rel}", rel)
     if role == "executor" and name.endswith(".py") and name.startswith("test_"):
         return ScopeDecision("deny", "C-03", f"executor 不得改写既有测试：{rel}", rel)
     return ScopeDecision("allow", "C-00", "", rel)
@@ -292,10 +289,7 @@ class BaseAgent:
     # ------------------------------------------------------------------ #
     def _messages(self, instruction: str, payload: Mapping[str, Any]) -> list[dict[str, str]]:
         system = f"你是 {self.role}。{instruction}\n\n{_JSON_RULE}"
-        user = (
-            "本轮上下文（JSON）：\n"
-            + json.dumps(payload, ensure_ascii=False, indent=2, default=str)
-        )
+        user = "本轮上下文（JSON）：\n" + json.dumps(payload, ensure_ascii=False, indent=2, default=str)
         return [
             {"role": "system", "content": system},
             {"role": "user", "content": user},

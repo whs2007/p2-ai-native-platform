@@ -3,6 +3,7 @@
 `skills/` 是阶段元数据 + 提示词的**唯一事实源**；本模块只解析 front-matter，
 正文（提示词模板）留给 `engine.runner._skill_prompt` 读取。
 """
+
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -79,9 +80,7 @@ def load_stages(skills_dir: Path) -> OrderedDict[str, Stage]:
     """解析 `skills_dir/*/SKILL.md`，返回 `{command: Stage}`（按 9 个固定命令排序）。"""
     root = Path(skills_dir)
     if not root.is_dir():
-        raise SpecflowError(
-            f"阶段定义目录不存在：{root}（需要 {len(REQUIRED_COMMANDS)} 个 <slug>/SKILL.md）"
-        )
+        raise SpecflowError(f"阶段定义目录不存在：{root}（需要 {len(REQUIRED_COMMANDS)} 个 <slug>/SKILL.md）")
     skill_files = sorted(path for path in root.glob("*/SKILL.md") if path.is_file())
     if not skill_files:
         raise SpecflowError(f"阶段定义缺失：{root} 下没有任何 <slug>/SKILL.md")
@@ -95,9 +94,7 @@ def load_stages(skills_dir: Path) -> OrderedDict[str, Stage]:
                 f"阶段命令重复：{stage.command}（{parsed[stage.command].skill_path} 与 {path}）"
             )
         if stage.id in seen_ids:
-            raise SpecflowError(
-                f"阶段 id 重复：{stage.id}（{seen_ids[stage.id]} 与 {path}）"
-            )
+            raise SpecflowError(f"阶段 id 重复：{stage.id}（{seen_ids[stage.id]} 与 {path}）")
         parsed[stage.command] = stage
         seen_ids[stage.id] = path
 

@@ -7,6 +7,39 @@ on:
   workflow_dispatch:
 
 jobs:
+  # 门禁 1：静态检查（ruff / mypy / bandit）——绕过 pre-commit 也绕不过 CI
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install (dev extras only)
+        run: python -m pip install -e ".[dev]"
+      - name: Ruff lint
+        run: python -m ruff check .
+      - name: Ruff format
+        run: python -m ruff format --check .
+      - name: Mypy（零 ignore 全量类型检查）
+        run: python -m mypy
+      - name: Bandit（medium+ 阻断）
+        run: python -m bandit -r specflow -c pyproject.toml -q
+
+  # 门禁 2：文档一致性（死链 / ADR 索引 / 版本对齐），防止「文档说一套、仓库是另一套」
+  docs-consistency:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: 文档链接与元数据校验
+        run: python scripts/check_docs.py
+      - name: pyproject 版本与 specflow.__version__ 一致
+        run: python scripts/check_docs.py --release
+
+  # 门禁 3：测试矩阵（3 OS × 2 Python）+ 覆盖率
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -32,3 +65,18 @@ jobs:
         run: python scripts/demo.py --mode mock --reset
       - name: Local real-execution demo
         run: python scripts/demo.py --mode mock --platform local --reset --workdir .demo/visit-import-local
+
+  # 门禁 4：性能基线回归——mock 主链路延迟不许悄悄退化
+  # 必须与 baseline.json 同 OS 运行（跨 OS 绝对耗时不可比，脚本会明确 SKIP）
+  perf:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install (dev extras only)
+        run: python -m pip install -e ".[dev]"
+      - name: 性能基线比对（p50 退化 >50% 即失败）
+        run: python benchmarks/benchmark.py --iterations 30 --warmup 5 --check --threshold 1.5

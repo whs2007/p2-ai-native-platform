@@ -4,6 +4,7 @@
 所有重模块在 handler 内**延迟 import**，保证 `python -m specflow hook ...` 在
 其他模块尚未就绪时也能工作（并行开发期）。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -71,9 +72,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--force", action="store_true", help="覆盖已有 AGENTS.md/hooks.json")
     p_init.set_defaults(func=cmd_init)
 
-    p_run = sub.add_parser("run", aliases=["stage"], help='执行阶段命令，如 run "/prd-input docs/prd/visit-import.md"')
-    p_run.add_argument("words", nargs=argparse.REMAINDER,
-                       help="阶段命令与参数（--task/--all/--file 等原样透传）")
+    p_run = sub.add_parser(
+        "run", aliases=["stage"], help='执行阶段命令，如 run "/prd-input docs/prd/visit-import.md"'
+    )
+    p_run.add_argument(
+        "words", nargs=argparse.REMAINDER, help="阶段命令与参数（--task/--all/--file 等原样透传）"
+    )
     p_run.set_defaults(func=cmd_run)
 
     p_status = sub.add_parser("status", help="展示 9 阶段（2 初始化 + 7 主链路）/ 门控 / 产物状态")
@@ -111,18 +115,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--port", type=int, default=8030, help="端口（默认 8030）")
     p_web.add_argument("--project", default=None, help="目标仓库路径（默认当前目录）")
     p_web.add_argument("--open", action="store_true", help="启动后自动打开浏览器")
-    p_web.add_argument("--allow-remote", action="store_true",
-                       help="允许绑定非 127.0.0.1 地址（控制台已强制访问令牌，仍不建议公网暴露）")
+    p_web.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="允许绑定非 127.0.0.1 地址（控制台已强制访问令牌，仍不建议公网暴露）",
+    )
     p_web.set_defaults(func=cmd_web)
 
     p_auth = sub.add_parser("auth", help="本地身份令牌（SSO 统一身份的等价实现）")
     auth_sub = p_auth.add_subparsers(dest="auth_action", required=True)
     p_issue = auth_sub.add_parser("issue", help="签发 HMAC-SHA256 身份令牌")
     p_issue.add_argument("--as", dest="as_user", default=None, help="操作人名（默认取 SPECFLOW_OWNER）")
-    p_issue.add_argument("--role", action="append", default=None, help="角色，可重复（默认 developer/gate-approver）")
+    p_issue.add_argument(
+        "--role", action="append", default=None, help="角色，可重复（默认 developer/gate-approver）"
+    )
     p_issue.add_argument("--ttl", type=int, default=86400, help="有效期秒数（默认 86400）")
-    p_issue.add_argument("--show-token", action="store_true",
-                         help="在终端明文回显令牌（默认只写文件，避免进入 shell history）")
+    p_issue.add_argument(
+        "--show-token", action="store_true", help="在终端明文回显令牌（默认只写文件，避免进入 shell history）"
+    )
     p_issue.set_defaults(func=cmd_auth_issue)
 
     p_org = sub.add_parser("org", help="组织级工程知识库（跨项目规则复用）")
@@ -131,8 +141,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_audit = sub.add_parser("audit", help="防篡改审计链：校验完整性 / 增量校验 / 归档 / 查看事件")
     p_audit.add_argument("--verify", action="store_true", help="校验链完整性（默认执行）")
-    p_audit.add_argument("--from-seq", dest="from_seq", type=int, default=None,
-                         help="从第 N 条开始增量校验（跳过此前区间的哈希计算）")
+    p_audit.add_argument(
+        "--from-seq",
+        dest="from_seq",
+        type=int,
+        default=None,
+        help="从第 N 条开始增量校验（跳过此前区间的哈希计算）",
+    )
     p_audit.add_argument("--rotate", action="store_true", help="归档最老分片（配合 --keep）")
     p_audit.add_argument("--keep", type=int, default=5, help="--rotate 时保留的分片数（默认 5）")
     p_audit.add_argument("--tail", type=int, default=8, help="展示最近 N 条事件")
@@ -142,6 +157,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_ent = sub.add_parser("enterprise", help="企业级配置档：RBAC / 熔断 / 幂等 / 作业 / 审计")
     p_ent.add_argument("--json", action="store_true", help="输出 JSON")
     p_ent.set_defaults(func=cmd_enterprise_show)
+
+    p_metrics = sub.add_parser("metrics", help="可观测性出口：Prometheus 文本或 JSON 指标快照")
+    p_metrics.add_argument("--format", choices=("prometheus", "json"), default="prometheus")
+    p_metrics.set_defaults(func=cmd_metrics)
+
+    p_slo = sub.add_parser("slo", help="SLO 与错误预算：按窗口从阶段事件流计算达成率")
+    p_slo.add_argument("--days", type=int, default=7, help="统计窗口天数（默认 7）")
+    p_slo.add_argument("--json", action="store_true", help="输出 JSON")
+    p_slo.add_argument(
+        "--fail-on-miss",
+        action="store_true",
+        help="存在未达标 SLO 时以退出码 2 结束（供 CI 使用；默认只观测不阻断）",
+    )
+    p_slo.set_defaults(func=cmd_slo)
 
     p_revoke = auth_sub.add_parser("revoke", help="按 jti 撤销身份令牌（撤销后审批一律拒绝）")
     p_revoke.add_argument("--jti", required=True, help="令牌 jti")
@@ -228,7 +257,9 @@ def cmd_org_show(args: argparse.Namespace, settings: Settings) -> int:
         return 0
     state = "启用" if org.enabled else "未启用（SPECFLOW_ORG_ENABLED=1 或 PLATFORM_MODE=local 开启）"
     print(f"[specflow] 组织知识库：{state} ｜ 路径：{org.root}")
-    print(f"  已验证规则：{data.get('rule_count', 0)} 条 ｜ 来源项目：{', '.join(data.get('projects') or []) or '—'}")
+    print(
+        f"  已验证规则：{data.get('rule_count', 0)} 条 ｜ 来源项目：{', '.join(data.get('projects') or []) or '—'}"
+    )
     print(f"  待审冲突：{len(data['pending_conflicts'])} 条")
     for rule in data["rules"]:
         print(f"  - {rule.get('id')} {rule.get('text')}（来自 {rule.get('source_project')}）")
@@ -252,10 +283,14 @@ def cmd_audit_show(args: argparse.Namespace, settings: Settings) -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
         return 0 if report["ok"] else 2
     label = _AUDIT_STATUS_LABEL.get(report["status"], report["status"])
-    print(f"[specflow] 审计链：{label} ｜ {report['count']} 条（本次校验 {report['verified']} 条） ｜ {log.chain_path}")
+    print(
+        f"[specflow] 审计链：{label} ｜ {report['count']} 条（本次校验 {report['verified']} 条） ｜ {log.chain_path}"
+    )
     print(f"  外部锚点：seq={report['anchor']['seq']} ｜ {log.anchor_path}")
     if rotation:
-        print(f"  归档：删除 {rotation['removed']} 个分片，保留 {rotation['kept']} 个，base_seq={rotation['base_seq']}")
+        print(
+            f"  归档：删除 {rotation['removed']} 个分片，保留 {rotation['kept']} 个，base_seq={rotation['base_seq']}"
+        )
     if not report["ok"]:
         print(f"  断点：#{report['broken_at']} {report['reason']}")
     for event in data["recent"]:
@@ -271,10 +306,14 @@ def cmd_enterprise_show(args: argparse.Namespace, settings: Settings) -> int:
     from specflow.enterprise.runtime import maybe_runtime
 
     runtime = maybe_runtime(settings)
-    data: dict[str, Any] = runtime.snapshot() if runtime is not None else {
-        "enabled": False,
-        "hint": "SPECFLOW_ENTERPRISE=1 开启（单独开审计用 SPECFLOW_AUDIT=1）",
-    }
+    data: dict[str, Any] = (
+        runtime.snapshot()
+        if runtime is not None
+        else {
+            "enabled": False,
+            "hint": "SPECFLOW_ENTERPRISE=1 开启（单独开审计用 SPECFLOW_AUDIT=1）",
+        }
+    )
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2, default=str))
         return 0
@@ -288,12 +327,50 @@ def cmd_enterprise_show(args: argparse.Namespace, settings: Settings) -> int:
     audit = data["audit"]
     print(f"  审计链：{'完整' if audit['ok'] else '损坏'}，{audit['count']} 条事件")
     tokens = data["tokens"]
-    print(f"  密钥：{tokens['key_count']} 把（active={tokens['active_kid']}）｜ 撤销 jti：{tokens['revoked_count']}")
+    print(
+        f"  密钥：{tokens['key_count']} 把（active={tokens['active_kid']}）｜ 撤销 jti：{tokens['revoked_count']}"
+    )
     print(f"  作业：{data['jobs']['total']} 个 {data['jobs']['by_state'] or '{}'}")
-    print(f"  熔断：{data['circuits'] or '无失败记录'} ｜ 幂等缓存 {data['idempotency'].get('entries', 0)} 条")
+    print(
+        f"  熔断：{data['circuits'] or '无失败记录'} ｜ 幂等缓存 {data['idempotency'].get('entries', 0)} 条"
+    )
     calls = data.get("resilient") or {}
     if calls:
-        print(f"  平台调用 {calls.get('call_count', 0)} 次 ｜ 重试 {calls.get('retry_count', 0)} 次 ｜ 幂等命中 {calls.get('idempotent_hits', 0)} 次")
+        print(
+            f"  平台调用 {calls.get('call_count', 0)} 次 ｜ 重试 {calls.get('retry_count', 0)} 次 ｜ 幂等命中 {calls.get('idempotent_hits', 0)} 次"
+        )
+    return 0
+
+
+def cmd_metrics(args: argparse.Namespace, settings: Settings) -> int:
+    """可观测性出口：Prometheus 文本（供采集端直读）或 JSON 快照（供排障）。
+
+    指标是**进程内**的：CLI 每次调用都是新进程，因此这里看到的是本次进程
+    累积的值（通常只有 doctor 这类自检会产生 0 值）。要看历史趋势请用 `specflow slo`
+    或直接读 `.spec/metrics/stage-events-*.jsonl`。
+    """
+    from specflow.observability import get_registry, render_prometheus
+
+    if args.format == "json":
+        payload = {"metrics": get_registry().snapshot()}
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        print(render_prometheus(), end="")
+    return 0
+
+
+def cmd_slo(args: argparse.Namespace, settings: Settings) -> int:
+    """SLO 与错误预算：只观测，不阻断；`--fail-on-miss` 供 CI 显式启用门禁。"""
+    from specflow.slo import evaluate
+
+    days = max(1, int(args.days))
+    report = evaluate(settings, window_days=days)
+    if args.json:
+        print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+    else:
+        print(report.render())
+    if args.fail_on_miss and report.all_met is False:
+        return 2
     return 0
 
 
@@ -426,7 +503,9 @@ def cmd_init(args: argparse.Namespace, settings: Settings) -> int:
     print(f"  .spec/            {settings.spec_dir.name}/ (artifacts/traces/locks/backup/index)")
     print(f"  hooks.json        {(settings.project_dir / 'hooks.json').exists()}")
     if not (settings.project_dir / "hooks.json").exists():
-        print("  ! hooks.json 未写入：模板缺失（安装包可能未包含 hooks.json；可用 pip install -e . 从源码安装）")
+        print(
+            "  ! hooks.json 未写入：模板缺失（安装包可能未包含 hooks.json；可用 pip install -e . 从源码安装）"
+        )
     print("  AGENTS.md         已就绪（v0.1 初版）")
     print("下一步：specflow run \"/project-init\"")
     return 0
@@ -468,8 +547,14 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
 
     positionals, flags = parse_kv_flags(words[1:])
     run_args = _run_args(stage.slug, positionals, flags)
-    runner = StageRunner(settings, ArtifactStore(settings), _state_store(settings),
-                         Indexer(settings), get_llm(settings), get_platform(settings))
+    runner = StageRunner(
+        settings,
+        ArtifactStore(settings),
+        _state_store(settings),
+        Indexer(settings),
+        get_llm(settings),
+        get_platform(settings),
+    )
     result = runner.run(stage, run_args)
     _print_run_result(result)
     return result.exit_code
