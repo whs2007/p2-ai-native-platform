@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -58,10 +59,60 @@ _SKIP_DIRS = {
     ".pytest_cache",
     ".mypy_cache",
     ".ruff_cache",
+    ".pytest-tmp",
     ".demo",
     "dist",
     "build",
 }
+#: 依赖图/调用关系的硬上限（B3）：画像永远在有限时间内出得来，超限截断并标记
+_MAX_DEP_NODES = 400
+_MAX_DEP_EDGES = 2000
+_MAX_CALL_EDGES = 400
+#: 单文件参与 ast 解析的最大字节数（超大文件只做依赖统计不解析）
+_AST_CAP_BYTES = 200_000
+#: 代码文件后缀（画像扫描时优先收集；md/asset 等其次，见 _scan_repo）
+_CODE_SUFFIXES = {
+    ".py",
+    ".ts",
+    ".tsx",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".go",
+    ".java",
+    ".rs",
+    ".rb",
+    ".vue",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+    ".cs",
+    ".kt",
+    ".swift",
+    ".php",
+    ".sh",
+    ".ps1",
+    ".sql",
+    ".proto",
+    ".toml",
+    ".yaml",
+    ".yml",
+    ".json",
+}
+
+
+def _read_capped(path: Path, cap: int = _AST_CAP_BYTES) -> str:
+    """受限读取：超大文件返回空串（跳过 ast 解析），保证画像有界。"""
+    try:
+        if path.stat().st_size > cap:
+            return ""
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 _LANG_BY_SUFFIX = {
     ".py": "Python",
     ".ts": "TypeScript",
@@ -509,20 +560,28 @@ class StageRunner:
             details={"notes": notes, "profile": profile},
         )
 
-    def _scan_repo(self, limit: int = 200) -> dict[str, Any]:
+    def _scan_repo(self, limit: int = 1000) -> dict[str, Any]:
         root = self.settings.project_dir
-        files: list[Path] = []
+        # 代码文件优先：纯字典序会让 fixtures/.demo 这类数据目录占满上限，
+        # 画像里只剩数据没有代码（本仓 dogfood 实测踩过）。代码收满后再补其余。
+        code_files: list[Path] = []
+        other_files: list[Path] = []
+        seen_more = False
         for path in sorted(root.rglob("*")):
-            if len(files) >= limit:
-                break
-            try:
-                relative_parts = path.relative_to(root).parts
-            except ValueError:  # pragma: no cover - 防御
+            if not path.is_file() or any(part in _SKIP_DIRS for part in self._safe_parts(path, root)):
                 continue
-            if any(part in _SKIP_DIRS for part in relative_parts):
+            if len(code_files) >= limit:
+                seen_more = True
                 continue
-            if path.is_file():
-                files.append(path)
+            if path.suffix.lower() in _CODE_SUFFIXES:
+                code_files.append(path)
+            else:
+                other_files.append(path)
+        truncated = seen_more or len(code_files) + len(other_files) > limit
+        files = code_files[:limit]
+        remaining = limit - len(files)
+        if remaining > 0:
+            files.extend(other_files[:remaining])
         counts: dict[str, int] = {}
         for path in files:
             language = _LANG_BY_SUFFIX.get(path.suffix.lower())
@@ -564,22 +623,13 @@ class StageRunner:
         ]
         conventions = [name for name in convention_candidates if (root / name).exists()]
         key_dirs = sorted(
-            {path.parts[len(root.parts)] for path in files if len(path.parts) > len(root.parts) + 1}
+            {part for path in files if len(parts := self._safe_parts(path, root)) > 1 for part in parts[:1]}
         )[:6]
 
-        commands = [
-            {"purpose": "测试", "command": test_command},
-            {"purpose": "安装", "command": "pip install -e ."},
-        ]
-        # 原写法是三元表达式吞掉 or，导致「ruff.toml 存在但无 pyproject」被误判。
-        has_ruff = (root / "ruff.toml").exists()
-        if not has_ruff and (root / "pyproject.toml").exists():
-            has_ruff = "ruff" in read_text(root / "pyproject.toml")
-        if has_ruff:
-            commands.append({"purpose": "Lint", "command": "ruff check src tests"})
-        else:
-            commands.append({"purpose": "语法编译检查", "command": "python -m compileall -q src"})
-        commands.append({"purpose": "模块导入", "command": "python -c \"import visit_plan\""})
+        commands = self._command_baseline(root, language, package_manager, test_command)
+
+        # 依赖图 + 调用关系（B3：矩阵 #1）
+        dep_graph, call_edges = self._dependency_graph(root, files)
 
         return {
             "language": language,
@@ -592,10 +642,206 @@ class StageRunner:
             "commands": commands,
             "files": [rel_posix(path, root) for path in files],
             "file_count": len(files),
+            "truncated": truncated,
+            "scan_limit": limit,
+            "dep_graph": dep_graph,
+            "call_edges": call_edges,
         }
+
+    @staticmethod
+    def _safe_parts(path: Path, root: Path) -> tuple[str, ...]:
+        try:
+            return path.relative_to(root).parts
+        except ValueError:  # pragma: no cover - 防御
+            return ()
+
+    # ------------------------------------------------------------------ #
+    # 仓库画像：依赖图与调用关系（B3，矩阵 #1）
+    # ------------------------------------------------------------------ #
+    def _dependency_graph(self, root: Path, files: list[Path]) -> tuple[dict[str, Any], list[dict[str, str]]]:
+        """零依赖解析模块级依赖与顶层函数调用关系。
+
+        - 依赖图：Python 走 ast 解析 import（项目内模块 → 项目内模块）；
+          Go/Node 按包文件结构给出"本地包 → 目录"近似边。外部的 import 不入图。
+        - 调用关系：Python 文件里 `Name()` / `Attribute()` 调用映射到本仓库
+          顶层函数定义（定义文件 → 调用文件），只建一层，不追间接调用。
+        - 都有硬上限（_MAX_DEP_NODES/_MAX_DEP_EDGES/_MAX_CALL_EDGES），
+          超限截断并标记 truncated，画像永远在有限时间内出得来。
+        """
+        py_files = [p for p in files if p.suffix == ".py"]
+        go_files = [p for p in files if p.suffix == ".go"]
+        node_files = [p for p in files if p.suffix in {".js", ".ts", ".jsx", ".tsx"}]
+
+        # 模块名 → 文件（包/module.py 与 package/__init__.py 两种形态）
+        module_of: dict[str, Path] = {}
+        defined_funcs: dict[str, Path] = {}
+        for path in py_files:
+            rel = rel_posix(path, root)
+            stem = rel[: -len(".py")]
+            module_of[stem.replace("/", ".")] = path
+            if path.name == "__init__.py":
+                module_of[rel[: -len("__init__.py")].rstrip("/").replace("/", ".")] = path
+            try:
+                tree = ast.parse(_read_capped(path))
+            except (SyntaxError, ValueError, OSError):
+                continue
+            for node in tree.body:
+                if (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name not in defined_funcs
+                ):
+                    defined_funcs[node.name] = path
+
+        dep_edges: set[tuple[str, str]] = set()
+        call_edges: list[dict[str, str]] = []
+        truncated = False
+        for path in py_files:
+            caller = rel_posix(path, root)
+            try:
+                tree = ast.parse(_read_capped(path))
+            except (SyntaxError, ValueError, OSError):
+                continue
+            imported: dict[str, str] = {}
+            for item in ast.walk(tree):
+                if isinstance(item, ast.Import):
+                    for alias in item.names:
+                        imported[alias.asname or alias.name.split(".")[0]] = alias.name
+                elif isinstance(item, ast.ImportFrom) and item.module:
+                    for alias in item.names:
+                        imported[alias.asname or alias.name] = f"{item.module}.{alias.name}"
+                elif isinstance(item, ast.Call):
+                    func = item.func
+                    names: list[str] = []
+                    if isinstance(func, ast.Name):
+                        names.append(func.id)
+                    elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                        names.append(func.value.id)
+                    for name in names:
+                        target = imported.get(name) or name
+                        target_path = module_of.get(target) or module_of.get(target.rsplit(".", 1)[0])
+                        if target_path is not None and target_path != path:
+                            edge = (caller, rel_posix(target_path, root))
+                            dep_edges.add(edge)
+                            if len(call_edges) < _MAX_CALL_EDGES:
+                                call_edges.append(
+                                    {"from": caller, "to": rel_posix(target_path, root), "via": name}
+                                )
+                            else:
+                                truncated = True
+            # 直接 import 的项目内模块也算依赖边（即使没有函数调用）
+            for _name, target in imported.items():
+                target_path = module_of.get(target) or module_of.get(target.rsplit(".", 1)[0])
+                if target_path is not None:
+                    dep_edges.add((caller, rel_posix(target_path, root)))
+
+        # Go/Node 近似边：同目录文件互指 + index/app 入口指向同目录
+        if go_files:
+            dirs: dict[str, list[str]] = {}
+            for path in go_files:
+                dirs.setdefault(rel_posix(path, root).rsplit("/", 1)[0], []).append(rel_posix(path, root))
+            for members in dirs.values():
+                if len(members) > 1:
+                    base = members[0]
+                    for other in members[1:]:
+                        dep_edges.add((base, other))
+        for path in node_files:
+            rel = rel_posix(path, root)
+            if path.name in {"index.ts", "index.js", "main.ts", "main.js", "app.ts", "app.js"}:
+                sibling_dir = rel.rsplit("/", 1)[0] if "/" in rel else "."
+                for other_file in files:
+                    other_rel = rel_posix(other_file, root)
+                    if (
+                        other_file.suffix in {".js", ".ts", ".jsx", ".tsx"}
+                        and other_rel.rsplit("/", 1)[0] == sibling_dir
+                        and other_rel != rel
+                    ):
+                        dep_edges.add((rel, other_rel))
+                        if len(call_edges) < _MAX_CALL_EDGES:
+                            call_edges.append({"from": rel, "to": other_rel, "via": "entry"})
+                        else:
+                            truncated = True
+
+        if len(dep_edges) > _MAX_DEP_EDGES:
+            truncated = True
+            dep_edges = set(sorted(dep_edges)[:_MAX_DEP_EDGES])
+        nodes = sorted({n for edge in dep_edges for n in edge})
+        dep_graph = {
+            "nodes": nodes[:_MAX_DEP_NODES],
+            "edges": [{"from": a, "to": b} for a, b in sorted(dep_edges)],
+            "node_count": len(nodes),
+            "edge_count": len(dep_edges),
+            "truncated": truncated or len(nodes) > _MAX_DEP_NODES,
+        }
+        return dep_graph, call_edges
+
+    @staticmethod
+    def _command_baseline(
+        root: Path, language: str, package_manager: str, test_command: str
+    ) -> list[dict[str, str]]:
+        """多栈命令基线（B3，矩阵 #3）：按仓库里真实存在的清单文件生成，不猜。"""
+        commands: list[dict[str, str]] = [{"purpose": "测试", "command": test_command}]
+
+        if (root / "go.mod").exists():
+            commands += [
+                {"purpose": "安装", "command": "go mod download"},
+                {"purpose": "静态检查", "command": "go vet ./..."},
+                {"purpose": "构建", "command": "go build ./..."},
+            ]
+        elif (root / "package.json").exists():
+            try:
+                scripts = json.loads(_read_capped(root / "package.json", _AST_CAP_BYTES)).get("scripts") or {}
+            except (json.JSONDecodeError, ValueError, OSError):
+                scripts = {}
+            commands.append({"purpose": "安装", "command": "npm install"})
+            for purpose, key in (("静态检查", "lint"), ("构建", "build")):
+                if key in scripts:
+                    commands.append({"purpose": purpose, "command": f"npm run {key}"})
+            if "test" not in test_command and "test" in scripts:
+                commands.append({"purpose": "测试（scripts）", "command": "npm run test"})
+        elif (root / "Cargo.toml").exists():
+            commands += [
+                {"purpose": "安装", "command": "cargo fetch"},
+                {"purpose": "静态检查", "command": "cargo clippy -- -D warnings"},
+                {"purpose": "构建", "command": "cargo build"},
+            ]
+        elif (root / "go.sum").exists():
+            commands += [{"purpose": "安装", "command": "go mod download"}]
+        else:
+            commands.append(
+                {
+                    "purpose": "安装",
+                    "command": "pip install -e ."
+                    if (root / "pyproject.toml").exists()
+                    else "pip install -r requirements.txt",
+                }
+            )
+
+        if (root / "Makefile").exists():
+            try:
+                text = _read_capped(root / "Makefile", _AST_CAP_BYTES)
+            except OSError:
+                text = ""
+            targets = re.findall(r"^([a-zA-Z][\w-]*)\s*:", text, flags=re.MULTILINE)
+            preferred = [t for t in ("lint", "check", "test", "build", "ci") if t in targets]
+            if preferred:
+                commands.append({"purpose": "Make 目标", "command": "make " + " ".join(preferred)})
+
+        # Python 静态检查与构建（与 Go/Node 对齐；ruff 判定沿用原逻辑的修正版）
+        has_ruff = (root / "ruff.toml").exists()
+        if not has_ruff and (root / "pyproject.toml").exists():
+            has_ruff = "ruff" in _read_capped(root / "pyproject.toml", _AST_CAP_BYTES)
+        if has_ruff:
+            commands.append({"purpose": "Lint", "command": "ruff check src tests"})
+        elif language == "Python":
+            commands.append({"purpose": "语法编译检查", "command": "python -m compileall -q src"})
+        return commands
 
     def _render_profile(self, profile: Mapping[str, Any]) -> str:
         command_rows = [[item["purpose"], f"`{item['command']}`"] for item in profile["commands"]]
+        dep = profile.get("dep_graph") or {}
+        limit_note = f"扫描上限 {profile.get('scan_limit', 1000)}"
+        if profile.get("truncated"):
+            limit_note += "（已达上限，结果截断）"
         portrait = "\n".join(
             [
                 f"- 语言/运行时：{profile['language']}",
@@ -603,7 +849,10 @@ class StageRunner:
                 f"- 入口：{'、'.join(profile['entry_points']) or '（未识别）'}",
                 f"- 关键目录：{'、'.join(f'`{item}/`' for item in profile['key_dirs']) or '（无）'}",
                 f"- 规范文件：{'、'.join(profile['convention_files']) or '（无）'}",
-                f"- 文件数（扫描上限 200）：{profile['file_count']}",
+                f"- 文件数（{limit_note}）：{profile['file_count']}",
+                f"- 依赖图：{dep.get('node_count', 0)} 模块 / {dep.get('edge_count', 0)} 边"
+                + ("（截断）" if dep.get("truncated") else "")
+                + f"；调用关系：{len(profile.get('call_edges') or [])} 条",
             ]
         )
         appendix = {
@@ -613,6 +862,8 @@ class StageRunner:
             "entry_points": profile["entry_points"],
             "convention_files": profile["convention_files"],
             "commands": profile["commands"],
+            "dep_graph": dep,
+            "call_edges": (profile.get("call_edges") or [])[:_MAX_CALL_EDGES],
         }
         sections = [
             ("1 仓库画像", portrait),
@@ -1393,6 +1644,8 @@ class StageRunner:
             "rules_proposed": data["rules_proposed"],
             "changes": data.get("changes", []),
             "reusable": data.get("reusable", []),
+            # 命令基线快照随归档一起进回灌闭环（B3，矩阵 #6）：approve 时刷新 AGENTS.md §4
+            "commands_proposed": self._scan_repo()["commands"],
         }
         if args.get("dry_run"):
             # dry-run 不写产物，也绝不推进状态机（审计 P1-7）。

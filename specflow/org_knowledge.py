@@ -72,6 +72,7 @@ class OrgStore:
         self.settings = settings
         self.rules_path = self.root / "rules.jsonl"
         self.conflicts_path = self.root / "conflicts.jsonl"
+        self.commands_path = self.root / "commands.jsonl"
         self.index_path = self.root / "index.json"
         self.projects_dir = self.root / "projects"
         self.lock_path = self.root / ".publish.lock"
@@ -287,6 +288,67 @@ class OrgStore:
             "root": str(self.root),
             "correlation_id": correlation_id(),
             "schema_version": 2,
+        }
+
+    def publish_commands(
+        self,
+        *,
+        project: str,
+        commands: Iterable[Mapping[str, Any]],
+        by: str = "",
+        version: str = "",
+    ) -> dict[str, Any]:
+        """把人工批准的命令基线快照发布到组织库（B3，矩阵 #6）。
+
+        与 publish 走同一把发布锁与同一个 org:publish 权限；命令基线按项目
+        快照语义存储（每项目一条最新记录，`history` 保留既有条目），供其他
+        仓库 /project-init 参考同栈命令基线。不 enabled 时返回 disabled 摘要。
+        """
+        rows = [
+            {
+                "purpose": str(item.get("purpose") or "").strip(),
+                "command": str(item.get("command") or "").strip(),
+            }
+            for item in commands
+            if isinstance(item, Mapping)
+            and str(item.get("purpose") or "").strip()
+            and str(item.get("command") or "").strip()
+        ]
+        if not self.enabled:
+            return {"published": False, "commands": len(rows), "root": str(self.root), "enabled": False}
+        if not rows:
+            return {"published": False, "commands": 0, "root": str(self.root), "enabled": True}
+        self._ensure()
+        self._authorize("org:publish", str(self.root), by=by)
+        locked = self._acquire_publish_lock()
+        if not locked:
+            raise ConcurrentPublish("组织库发布锁等待超时（可能有并发写入），请稍后重试")
+        try:
+            stamp = now_iso()
+            existing = self._read_lines(self.commands_path)
+            history = [item for item in existing if str(item.get("project") or "") != project]
+            record = {
+                "project": project,
+                "version": version,
+                "commands": rows,
+                "approved_by": by,
+                "published_at": stamp,
+                "schema_version": 1,
+            }
+            history.append(record)
+            atomic_write_text(
+                self.commands_path,
+                "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in history),
+            )
+        finally:
+            self._release_publish_lock()
+        return {
+            "published": True,
+            "commands": len(rows),
+            "total_projects": len(history),
+            "root": str(self.root),
+            "enabled": True,
+            "correlation_id": correlation_id(),
         }
 
     # ------------------------------------------------------------------ #

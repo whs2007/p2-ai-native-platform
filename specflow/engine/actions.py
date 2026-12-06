@@ -207,6 +207,18 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
     old_version = _parse_version(old_text)
     backup_path = settings.backup_dir / f"AGENTS.{old_version}.md"
     atomic_write_text(backup_path, old_text)
+    command_note = ""
+    commands_proposed = list(appendix.get("commands_proposed") or [])
+    if commands_proposed:
+        # 命令基线与规则同一条回灌闭环（B3，矩阵 #6）：同一 gate approve，
+        # 同一次审计与组织库发布；规则段改动后刷新 §4 为当前画像快照。
+        from specflow.artifacts.feedback import apply_command_baseline
+
+        cmd_result = apply_command_baseline(agents_path, commands_proposed, backup_path=None)
+        if cmd_result.get("updated"):
+            command_note = f"；命令基线刷新 {cmd_result['replaced']} 条"
+        else:
+            command_note = f"；命令基线未变更（{cmd_result.get('reason')}）"
     if proposals:
         result = apply_rules(
             agents_path,
@@ -239,9 +251,19 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
             version=str(result.get("version") or ""),
             by=by,
         )
+        if commands_proposed:
+            org_cmd = org.publish_commands(
+                project=settings.project_dir.name,
+                commands=commands_proposed,
+                by=by,
+                version=str(result.get("version") or ""),
+            )
+            if org_cmd.get("published"):
+                command_note += f"；组织库命令基线已更新（{org_cmd['commands']} 条）"
         summary = (
             f"[specflow] 回灌完成：AGENTS.md → {result.get('version')}，新增 {added}"
             + (f"，跳过重复 {skipped} 条" if skipped else "")
+            + command_note
             + (
                 f"；组织库 +{len(org_result['published'])} 条（累计 {org_result['total_rules']}）"
                 if org_result.get("enabled", True)
@@ -249,7 +271,27 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
             )
         )
     else:
-        summary = "[specflow] 没有候选规则，AGENTS.md 未变更"
+        # 只回灌命令基线（规则为空但 commands_proposed 非空）也走同一闭环
+        if commands_proposed:
+            from specflow.artifacts.feedback import apply_command_baseline
+
+            cmd_result = apply_command_baseline(agents_path, commands_proposed, backup_path=None)
+            if cmd_result.get("updated"):
+                command_note = f"；命令基线刷新 {cmd_result['replaced']} 条"
+            else:
+                command_note = f"；命令基线未变更（{cmd_result.get('reason')}）"
+            org = OrgStore.from_settings(settings)
+            org_cmd = org.publish_commands(
+                project=settings.project_dir.name,
+                commands=commands_proposed,
+                by=by,
+                version=str(old_version or ""),
+            )
+            if org_cmd.get("published"):
+                command_note += f"；组织库命令基线已更新（{org_cmd['commands']} 条）"
+            summary = f"[specflow] 没有候选规则，命令基线已回灌{command_note}"
+        else:
+            summary = "[specflow] 没有候选规则，AGENTS.md 未变更"
     state.record_gate("agents-md", "approved", by=by, note=note)
     state_store.save(state)
     return {"summary": summary}

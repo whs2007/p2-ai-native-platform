@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -196,6 +196,54 @@ def _append_change_record(
         insert_at += 1
     record = f"- {new_version} ← 回灌 {'、'.join(added_ids)}（来源：需求 {source_req}）"
     return [*lines[:insert_at], record, *lines[insert_at:]]
+
+
+# ---------------------------------------------------------------------- #
+# 命令基线回灌（B3，矩阵 #6）
+# ---------------------------------------------------------------------- #
+_SECTION_4_RE = re.compile(r"^##\s*4[.、\s]")
+
+
+def apply_command_baseline(
+    agents_path: Path,
+    commands: Sequence[Mapping[str, Any]],
+    *,
+    backup_path: Path | None = None,
+) -> dict[str, Any]:
+    """把命令基线快照替换进 AGENTS.md `## 4. 命令基线` 段。
+
+    与 apply_rules 同一闭环（同一 `gate approve agents-md`）：整段表格重建
+    （init 生成的表本来就是画像快照，回灌语义是"刷新到当前画像"，不是追加）；
+    段落不存在时如实返回 `updated=False`，不虚构章节。写前备份旧文件。
+    """
+    path = Path(agents_path)
+    if not path.is_file():
+        raise ArtifactError(f"AGENTS.md 不存在：{path}（先运行 /project-init 生成基线规则）")
+    rows = [
+        (str(item.get("purpose") or "").strip(), str(item.get("command") or "").strip())
+        for item in commands
+        if isinstance(item, Mapping)
+        and str(item.get("purpose") or "").strip()
+        and str(item.get("command") or "").strip()
+    ]
+    if not rows:
+        return {"updated": False, "reason": "没有可回灌的命令基线", "replaced": 0}
+
+    original = read_text(path)
+    lines = original.splitlines()
+    section = _find_section(lines, _SECTION_4_RE)
+    if section is None:
+        return {"updated": False, "reason": "AGENTS.md 缺少 `## 4. 命令基线` 章节", "replaced": 0}
+    start, end = section
+    # 标题行后的表头（`| 用途 | 命令 |` + 分隔行）保留，其余行整段替换
+    block = ["| 用途 | 命令 |", "|---|---|"] + [f"| {p} | `{c}` |" for p, c in rows]
+    updated = lines[: start + 1] + block + lines[end:]
+    updated_text = "\n".join(updated)
+    updated_text = updated_text if updated_text.endswith("\n") else updated_text + "\n"
+    if backup_path is not None:
+        atomic_write_text(Path(backup_path), original)
+    atomic_write_text(path, updated_text)
+    return {"updated": True, "replaced": len(rows), "reason": ""}
 
 
 def _update_header(lines: list[str], new_version: str) -> str:

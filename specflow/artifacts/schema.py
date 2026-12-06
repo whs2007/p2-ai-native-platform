@@ -306,6 +306,15 @@ _ARCHIVE_RECORD_APPENDIX: dict[str, Any] = {
         },
         "changes": _STR_LIST,
         "reusable": _STR_LIST,
+        # B3（矩阵 #6）：命令基线快照随归档进回灌闭环；由 runner 注入，不经 LLM
+        "commands_proposed": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["purpose", "command"],
+                "properties": {"purpose": _STR1, "command": _STR1},
+            },
+        },
     },
 }
 

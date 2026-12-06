@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "budget": 900,
+  "project": "<temp-repo>",
+  "rows": [
+    {
+      "event": "SessionStart",
+      "exit_code": 0,
+      "continue": true,
+      "context_chars": 449,
+      "context_tokens": 205,
+      "declared_tokens": 205
+    },
+    {
+      "event": "UserPromptSubmit",
+      "exit_code": 0,
+      "continue": true,
+      "context_chars": 64,
+      "context_tokens": 45,
+      "declared_tokens": 45
+    }
+  ],
+  "note": "实测：两个 hook 子进程真实启动并回读 additionalContext；Windows+Defender 本机环境；路径已匿名化",
+  "measured_at": "2026-12-06T22:44:20+08:00"
+}

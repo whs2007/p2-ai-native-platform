@@ -64,7 +64,11 @@ def run_hook(event: str, payload: dict, project: Path) -> dict:
     }
 
 
+_TEMP_KEEP: tempfile.TemporaryDirectory[str] | None = None
+
+
 def main() -> int:
+    global _TEMP_KEEP
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", default=None, help="已初始化的目标仓库；缺省时用临时仓库")
     parser.add_argument("--budget", type=int, default=900, help="单次注入 token 预算")
@@ -76,6 +80,9 @@ def main() -> int:
         project = Path(args.project).expanduser().resolve()
     else:
         temp = tempfile.TemporaryDirectory(prefix="specflow-inject-")
+        # 保持引用到进程结束：否则 main 返回后目录被清理，报告跟着消失
+        # （实测踩过：报告路径打印出来但文件已不存在）。
+        _TEMP_KEEP = temp
         project = Path(temp.name) / "repo"
         project.mkdir(parents=True)
         env = os.environ.copy()

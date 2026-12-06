@@ -94,6 +94,25 @@
 - 取舍见 [ADR-026](./docs/adr/026-部署形态单机compose与告警通道.md)。不做：K8s/高可用、
   Push gateway / remote-write、告警去重之外的任何业务处理。
 
+### B3 · 深度收口：画像依赖图 + 多栈命令基线 + 回灌扩展 + 注入预算实测
+
+- **仓库画像**（矩阵 #1 收口，[ADR-027](./docs/adr/027-B3深度收口画像依赖图命令基线回灌与注入预算.md)）：
+  扫描上限 200→1000（超限标 `truncated` 不静默）；`dep_graph`（Python ast 解析项目内
+  import 边，Go/Node 目录近似边，外部依赖不入图）+ `call_edges`（顶层函数调用 → 定义
+  文件，只建一层）；硬上限 400 节点/2000 边/400 调用边、单文件 200KB，画像永远有界。
+- **命令基线多栈**（矩阵 #3 收口）：go.mod → `go vet/test/build`；package.json → 读
+  `scripts` 真实 script 名；Cargo.toml → `cargo clippy/build`；Makefile → 解析目标优先
+  `lint/check/test/build/ci`。按真实清单文件生成，不猜。
+- **命令基线回灌**（矩阵 #6 收口）：`/archive` appendix 新增 `commands_proposed`
+  （runner 从画像注入，不经 LLM）；approve agents-md 时 `apply_command_baseline` 整段
+  刷新 AGENTS.md §4（快照语义），§4 缺失如实返回；组织库 `commands.jsonl` 每项目一条
+  最新快照，与规则发布共用发布锁与 `org:publish` 权限。
+- **注入预算实测**（矩阵 #14 收口）：修复 `inject_report.py` 临时仓库模式下报告随
+  TemporaryDirectory 回收而消失的真实缺陷；实测 SessionStart 205 / UserPromptSubmit
+  45 tokens ≤ 预算 900，报告匿名化入库 `docs/evidence/inject-report.json`。
+- 验证：11 项 B3 单测（含 1000 文件画像不截断）全过；路线图 P0→A1→A2→A3→B1→B2→B3
+  全部完成，估算总分达 91.25 目标线。
+
 ### 已知边界
 
 - **mock 档不能生成 Go 代码**：mock LLM 是查表，只能产出登记过的 Python 产物。Go 仓库进 S5 时，
