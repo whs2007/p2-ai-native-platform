@@ -144,14 +144,23 @@ def load_or_create_secret(path: Path) -> bytes:
 
 
 def default_claims(settings: Any) -> dict[str, Any]:
+    """默认身份：最小权限，仅 developer。
+
+    fail-closed：审批权（`gate-approver`）绝不随默认身份自动授予，
+    必须由配置 `SPECFLOW_ENTERPRISE_ROLE` 或外部签发的令牌显式给出。
+    """
     owner = str(getattr(settings, "owner", "") or "specflow-user").strip()
     user_id = owner.replace(" ", ".").lower()
+    configured = str(getattr(settings, "enterprise_default_role", "") or "").strip()
+    roles = ["developer"]
+    if configured and configured not in roles:
+        roles.append(configured)
     return {
         "user_id": user_id,
         "name": owner,
         "display_name": owner,
         "email": f"{user_id}@local.specflow",
-        "roles": ["developer", "gate-approver"],
+        "roles": roles,
         "teams": ["platform"],
     }
 
