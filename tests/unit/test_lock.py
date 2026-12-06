@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -156,14 +157,25 @@ def test_expired_lock_can_be_taken_over(tmp_path: Path) -> None:
 
 
 def test_corrupt_lock_is_treated_as_stale(tmp_path: Path) -> None:
+    """坏锁新契约：新坏锁可能是持有者夹在「创建」与「写入」之间 → 不偷，报 LockBusy；
+    只有年龄超 TTL（不可能是活锁）才按崩溃孤儿回收，留证后接管。"""
     path = lock_path(tmp_path)
     path.parent.mkdir(parents=True, exist_ok=True)
+
+    # 分支一：新坏锁（年龄 < TTL）→ 不偷活人锁
     path.write_text("{不是 JSON}", encoding="utf-8")
     lock = make_lock(tmp_path)
+    with pytest.raises(LockBusy):
+        lock.acquire()
+
+    # 分支二：老坏锁（年龄 > TTL）→ 孤儿回收留证后接管
+    old = time.time() - 300
+    os.utime(path, (old, old))
     lock.acquire()
     try:
         assert read_payload(tmp_path)["owner"] == "alice"
-        assert list(path.parent.glob("design.lock.stale.*"))
+        stale = list(path.parent.glob("design.lock.stale.*"))
+        assert len(stale) == 1, "坏锁孤儿回收也必须留证"
     finally:
         lock.release()
 
