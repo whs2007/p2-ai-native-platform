@@ -539,11 +539,11 @@ class StageRunner:
         elif (root / "requirements.txt").exists():
             package_manager = "pip (requirements.txt)"
 
-        test_command = "python -m pytest -q"
-        if (root / "package.json").exists():
-            test_command = "npm test"
-        elif (root / "go.mod").exists():
-            test_command = "go test ./..."
+        # 栈识别单一事实源：TestRunner.detect（A2-2）
+        from specflow.execution import TestRunner
+
+        detected_stack = TestRunner().detect(root)
+        test_command = " ".join(detected_stack.test_command) or "unsupported"
 
         entry_points: list[str] = []
         for pattern in ("src/*/__main__.py", "*/__main__.py", "main.py", "src/main.py"):

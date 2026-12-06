@@ -11,6 +11,7 @@ from specflow.execution.gateway import (
     ExecutionGateway,
     GatewayDenied,
 )
+from specflow.execution.runners import TestRunOutcome, TestRunner, TestStack
 
 __all__ = [
     "ExecutionPolicy",
@@ -18,4 +19,7 @@ __all__ = [
     "ExecutionResult",
     "ExecutionGateway",
     "GatewayDenied",
+    "TestRunOutcome",
+    "TestRunner",
+    "TestStack",
 ]
