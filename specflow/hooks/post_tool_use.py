@@ -104,27 +104,72 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
         or None
     )
 
+    advanced = False
     try:
         from specflow.artifacts.indexer import Indexer  # 延迟导入：T1 模块
 
         indexer = Indexer(settings)
         if _is_artifact_path(path, artifacts_dir):
+            from specflow.artifacts import schema as artifact_schema
             from specflow.artifacts.store import ArtifactStore
+            from specflow.engine.stages import load_stages
+            from specflow.engine.state import StateStore
 
             artifact_name = rel_posix(path, artifacts_dir)
             store = ArtifactStore(settings)
             artifact = store.load_or_none(artifact_name)
             if artifact is None:
                 raise FileNotFoundError(f"产物尚不可读：{artifact_name}")
+
+            # ADR-022：PostToolUse 从「登记」升级为「裁判」——
+            # 契约不合格时回注原因，不登记、不推进状态；下一轮门控也会拦截。
+            problems = artifact_schema.validate(artifact)
+            if problems:
+                lines = "\n".join(f"- {item}" for item in problems[:12])
+                return inject(
+                    "PostToolUse",
+                    f"产物 {artifact_name} 未通过契约校验，请修正后重写入：\n{lines}",
+                    meta={
+                        "tracked": None,
+                        "index_updated": False,
+                        "contract_ok": False,
+                        "validation_errors": list(problems),
+                    },
+                )
+
             indexer.register_artifact(artifact)
             version = getattr(artifact, "version", None)
             status = getattr(artifact, "status", None)
+
+            # 与 runner 的落盘语义对齐：登记产物 + 同阶段推进状态。
+            state_store = StateStore(settings.state_path)
+            state = state_store.load()
+            producing_stage = ""
+            for candidate in load_stages(settings.skills_dir).values():
+                if artifact_name in candidate.produces:
+                    producing_stage = candidate.id
+                    break
+            advanced = False
+            if producing_stage and state.stage == producing_stage:
+                state_store.record_artifact(
+                    artifact_name,
+                    int(version or 1),
+                    str(artifact.hash),
+                    str(status or "draft"),
+                    producing_stage,
+                    approved_by=str(artifact.meta.get("approved_by") or ""),
+                )
+                state_store.advance(producing_stage)
+                advanced = True
+
             detail = f"v{version}，{status}" if version is not None else str(status or "")
             context = (
                 f"产物已登记：{artifact_name}（{detail}），索引已刷新 {_INDEX_REL}。"
                 if detail
                 else f"产物已登记：{artifact_name}，索引已刷新 {_INDEX_REL}。"
             )
+            if advanced:
+                context += f" 状态已推进到 {producing_stage} 之后。"
             tracked = {
                 "path": rel,
                 "artifact": artifact_name,
@@ -144,7 +189,16 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
             if digest:
                 context += f"（hash {digest}）"
             context += f"。索引已刷新 {_INDEX_REL}。"
-        return inject("PostToolUse", context, meta={"tracked": tracked, "index_updated": True})
+        return inject(
+            "PostToolUse",
+            context,
+            meta={
+                "tracked": tracked,
+                "index_updated": True,
+                "contract_ok": True,
+                "state_advanced": advanced,
+            },
+        )
     except Exception as exc:  # 永不阻断：登记失败只告警
         return inject(
             "PostToolUse",

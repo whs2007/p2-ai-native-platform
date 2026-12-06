@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from specflow.errors import HookError
+from specflow.hosts import detect_host, normalize_event, normalize_tool
 from specflow.util import estimate_tokens
 
 EXIT_OK = 0
@@ -63,6 +64,10 @@ class HookInput:
     tool_input: dict[str, Any] = field(default_factory=dict)
     tool_response: dict[str, Any] = field(default_factory=dict)
     source: str | None = None
+    # ADR-022：宿主归一后的附加字段，handler 可用但现有逻辑不依赖
+    host: str = "unknown"
+    kind: str = ""
+    tool_kind: str = "unknown"
 
     @classmethod
     def from_stdin(cls) -> HookInput:
@@ -102,16 +107,21 @@ class HookInput:
 
         tool_input = raw.get("tool_input")
         tool_response = raw.get("tool_response")
+        event_raw = _text("hook_event_name") or _text("hook_event")
+        tool_name = _text("tool_name")
         return cls(
             raw=raw,
-            event=_text("hook_event_name") or "",
+            event=event_raw,
             session_id=session_id,
             cwd=cwd,
             prompt=_text("prompt"),
-            tool_name=_text("tool_name"),
+            tool_name=tool_name,
             tool_input=tool_input if isinstance(tool_input, dict) else {},
             tool_response=tool_response if isinstance(tool_response, dict) else {},
             source=_text("source"),
+            host=detect_host(raw),
+            kind=normalize_event(event_raw) or event_raw,
+            tool_kind=normalize_tool(tool_name),
         )
 
 

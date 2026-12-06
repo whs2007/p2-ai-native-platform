@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from specflow.errors import HookError
+from specflow.hosts import deny_payload, normalize_event
 from specflow.hooks.protocol import (
     EXIT_OK,
     HookInput,
@@ -44,6 +45,10 @@ _FAIL_OPEN_HINT = "已 fail-open 放行；如要严格阻断请设置 SPECFLOW_S
 # 事件解析
 # ---------------------------------------------------------------------- #
 def canonical_event(event: str) -> str | None:
+    # ADR-022：先走宿主无关的事件归一（dsh 的 agent/pre-step 等）
+    normalized = normalize_event(event)
+    if normalized is not None:
+        return normalized
     key = (event or "").strip().lower().replace("-", "").replace("_", "")
     return _CANONICAL_EVENTS.get(key)
 
@@ -80,10 +85,39 @@ def _strict_enabled(settings: Any) -> bool:
     return raw in {"1", "true", "yes", "on"}
 
 
-def _fallback_outcome(event: str, settings: Any, error: str) -> HookOutcome:
-    """hook 异常时的降级决策：默认 fail-open，strict 时 fail-closed。"""
+def _pre_tool_fail_closed(settings: Any, host: str) -> bool:
+    """PreToolUse 异常是否拒执行（ADR-022）。
+
+    dsh 桥接在 hook 崩溃时默认 fail-open，因此 dsh 宿主下必须强制 deny；
+    `SPECFLOW_HOST_FAIL_CLOSED=1` 可让其它宿主同样收紧。
+    """
+    if _strict_enabled(settings) or host == "dsh":
+        return True
+    raw = str(os.environ.get("SPECFLOW_HOST_FAIL_CLOSED", "")).strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+def _fallback_outcome(
+    event: str,
+    settings: Any,
+    error: str,
+    host: str = "unknown",
+) -> HookOutcome:
+    """hook 异常时的降级决策：PreToolUse 可 fail-closed，其余默认 fail-open。"""
     canonical = canonical_event(event)
     label = canonical or (event or "Unknown")
+    if canonical == "PreToolUse" and _pre_tool_fail_closed(settings, host):
+        message = f"specflow hook 异常（fail-closed）：{error}"
+        payload = deny_payload("PreToolUse", message)
+        payload["specflow"]["error"] = error
+        payload["specflow"]["strict"] = bool(_strict_enabled(settings))
+        return HookOutcome(
+            payload=payload,
+            exit_code=EXIT_OK,
+            decision="deny",
+            error=error,
+            stderr=message,
+        )
     if _strict_enabled(settings):
         message = f"specflow hook 异常（strict 模式 fail-closed）：{error}"
         if canonical == "PreToolUse":
@@ -181,6 +215,7 @@ def run_hook(event: str, settings: Any = None) -> int:
     session_id = ""
     resolved_settings = settings
     error: str | None = None
+    detected_host = "unknown"
 
     try:
         if resolved_settings is None:
@@ -193,10 +228,11 @@ def run_hook(event: str, settings: Any = None) -> int:
         try:
             hook_input = HookInput.from_stdin()
             session_id = hook_input.session_id
+            detected_host = hook_input.host
             outcome = dispatch(event, hook_input, resolved_settings)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
-            outcome = _fallback_outcome(event, resolved_settings, error)
+            outcome = _fallback_outcome(event, resolved_settings, error, host=detected_host)
 
     if outcome.error is None and error is not None:
         outcome.error = error

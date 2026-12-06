@@ -364,6 +364,47 @@ def test_post_tool_use_registers_artifact_into_index(hook_runner, inited_repo: P
     assert "prd.md" in index["artifacts"]
 
 
+def test_post_tool_use_contract_judge_rejects_invalid_artifact(hook_runner, inited_repo: Path) -> None:
+    """ADR-022：产物契约不合格时回注原因，不登记、不推进状态，但仍 exit 0。"""
+    broken = inited_repo / ".spec" / "artifacts" / "prd.md"
+    broken.write_text(
+        "---\ntitle: broken\nversion: 1\nstatus: draft\n---\n# PRD\n缺少必备章节\n",
+        encoding="utf-8",
+    )
+    payload = load_hook_fixture("post_tool_use_artifact.json")
+    payload["tool_input"] = {"file_path": str(broken)}
+
+    proc = hook_runner("PostToolUse", payload)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["continue"] is True
+    assert data["specflow"]["contract_ok"] is False
+    assert data["specflow"]["validation_errors"]
+
+    index = json.loads((inited_repo / ".spec" / "index" / "artifacts.json").read_text(encoding="utf-8"))
+    assert "prd.md" not in index["artifacts"]
+
+
+def test_post_tool_use_advances_state_for_valid_artifact(hook_runner, inited_repo: Path) -> None:
+    """ADR-022：合法产物 + 当前阶段匹配 → 登记产物并推进状态（与 runner 语义一致）。"""
+    from specflow.engine.state import StateStore
+
+    state_store = StateStore(inited_repo / ".spec" / "state.json")
+    state_store.load()
+    state_store.advance("S1")
+    _write_valid_prd(inited_repo)
+
+    payload = load_hook_fixture("post_tool_use_artifact.json")
+    payload["tool_input"] = {"file_path": str(inited_repo / ".spec" / "artifacts" / "prd.md")}
+    proc = hook_runner("PostToolUse", payload)
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["specflow"]["contract_ok"] is True
+    assert data["specflow"]["state_advanced"] is True
+    # 与 runner 一致：stage 记录的是「最后完成的阶段」，不是下一个阶段
+    assert state_store.load().stage == "S1"
+
+
 def test_post_tool_use_never_blocks_even_without_file(hook_json) -> None:
     """PostToolUse 永不阻断：非写类工具 / 文件不存在都返回 continue=true。"""
     data, code = hook_json("PostToolUse", {"tool_name": "Bash", "tool_input": {"command": "pytest -q"}})

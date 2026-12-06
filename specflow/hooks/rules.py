@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from specflow.hosts import normalize_tool
 from specflow.util import rel_posix
 
 ALLOW = "allow"
@@ -289,10 +290,11 @@ _COMMAND_TOOLS = {
     "pwsh",
     "cmd",
     "terminal",
+    "terminal_send",
     "run_command",
 }
 _TEST_FILE_RE = re.compile(r"^test_.*\.py$")
-_COMMAND_KEYS = ("command", "cmd", "script")
+_COMMAND_KEYS = ("command", "cmd", "script", "text")
 _PATH_KEYS = ("file_path", "path", "filepath", "target_file", "notebook_path")
 
 
@@ -677,10 +679,13 @@ def check_tool_use(
     """PreToolUse 的统一入口：命令类走 W/D/A，写类走 C。"""
     name = (tool_name or "").strip().lower()
     payload: Mapping[str, Any] = tool_input or {}
-    if name in _COMMAND_TOOLS:
+    # ADR-022：命令/写两类工具名先归一，dsh 的 terminal_send / apply_patch /
+    # str_replace_editor 与 Claude Code 的 Bash / Write 走同一套规则。
+    kind = normalize_tool(name)
+    if kind == "command" or name in _COMMAND_TOOLS:
         command = _extract_command(payload)
         return check_command(command or "")
-    if name in _WRITE_TOOLS:
+    if kind == "write" or name in _WRITE_TOOLS:
         path = _extract_path(payload)
         if not path:
             return _no_match("写类工具未提供 file_path，跳过 C 类检查。")
