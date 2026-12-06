@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -297,10 +298,17 @@ def test_c01_skipped_without_task_context(tmp_path: Path) -> None:
     assert hit.severity == "allow"
 
 
-@pytest.mark.parametrize(
-    "path",
-    ("/etc/passwd", r"C:\Windows\System32\drivers\etc\hosts", "../../outside.txt"),
+# 敏感路径按当前平台取：Windows 是系统盘 hosts，POSIX 是 /etc/passwd。
+# 把另一平台的路径硬塞过来（如在 Linux 上传 C:\Windows\...）只是项目内
+# 的一个相对名，不构成越界，断言必然空转误报——CI 的 ubuntu 矩阵真红过。
+_OUTSIDE_PATHS = (
+    (r"C:\Windows\System32\drivers\etc\hosts", "../../outside.txt")
+    if sys.platform == "win32"
+    else ("/etc/passwd", "../../outside.txt")
 )
+
+
+@pytest.mark.parametrize("path", _OUTSIDE_PATHS)
 def test_p0_2_write_outside_project_denied_without_task(tmp_path: Path, path: str) -> None:
     """审计 P0-2：路径边界与任务上下文解耦，无 task 时也必须 C-00 deny。"""
     hit = check_write(path, {"project_dir": tmp_path})

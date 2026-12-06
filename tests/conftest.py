@@ -135,6 +135,19 @@ def platform_root() -> Path:
     return PLATFORM_ROOT
 
 
+@pytest.fixture(autouse=True)
+def _isolate_org_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """测试一律从干净的组织库环境出发。
+
+    org 库的启用条件（org_knowledge.py）包含「SPECFLOW_ORG_DIR 显式指定」
+    这一条：CI 的 job 级 env 一旦设置它，所有测试进程都会被悄悄打开组织库，
+    『组织库未启用』的断言翻转成『组织库 +1 条』——CI ubuntu 矩阵真红过。
+    需要 org 的用例必须自己 setenv，不依赖环境残留；子进程类用例本来就走
+    显式 env 传参，不受影响。"""
+    for name in ("SPECFLOW_ORG_DIR", "SPECFLOW_ORG_ENABLED"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture(scope="session")
 def demo_repo_src() -> Path:
     if not FIXTURE_REPO.exists():
@@ -339,6 +352,12 @@ class _FakeGitHubHandler(BaseHTTPRequestHandler):
             self._json(200, issue)
             return
         if path.endswith("/actions/workflows/ci.yml/dispatches") and method == "POST":
+            # run 是 dispatch 之后才创建的：created_at 必须取当下，不能沿用
+            # 夹具初始化时的时间戳。慢机器（macos CI）上从夹具创建到真正
+            # dispatch 间隔可以超过 2s，oss.pipeline_trigger 的
+            # 「created_at >= dispatch 时刻-2s」过滤会把这条 run 当旧的漏掉，
+            # 1 次轮询直接判 FAIL（CI macos 真红过）。
+            state.created_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             self._empty(204)
             return
         if path.endswith("/actions/workflows/ci.yml/runs") and method == "GET":
