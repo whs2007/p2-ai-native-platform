@@ -48,7 +48,11 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.13"]
     env:
-      SPECFLOW_ORG_DIR: ${{ runner.temp }}/specflow-org
+      # 不能用 runner 上下文：job 级 env 只允许 github/inputs/matrix/needs/
+      # secrets/strategy/vars。runner 在这里不合法，整个 workflow 会在解析
+      # 阶段被 GitHub 拒绝（startup_failure、0 jobs）——曾让 ci.yml 十连红。
+      # github.workspace 每 job 全新且可写，跨 OS 行为一致。
+      SPECFLOW_ORG_DIR: ${{ github.workspace }}/.specflow-org
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
