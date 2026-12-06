@@ -36,6 +36,7 @@ from specflow.execution import (
     TestRunner,
     TestStack,
 )
+from specflow.quality import CoverageVerdict, coverage_plugin_available, evaluate
 from specflow.util import rel_posix
 
 __all__ = [
@@ -222,6 +223,22 @@ _PARSERS = {
 }
 
 
+def _source_roots(files: Sequence[Any]) -> list[str]:
+    """从任务 files[] 推出 `--cov` 的根目录（跳过 tests/，去重保序）。"""
+    roots: list[str] = []
+    for raw in files:
+        text = str(raw or "").replace("\\", "/").strip().lstrip("./")
+        if not text:
+            continue
+        head = text.split("/", 1)[0]
+        if "/" not in text or head in {"tests", "test"} or head.startswith("test_"):
+            # 根目录下的单文件或测试目录：不参与 --cov 范围推断
+            continue
+        if head not in roots:
+            roots.append(head)
+    return roots
+
+
 class Verifier:
     """按仓库栈跑真实测试；超时/失败/拒执行都转成 failure_items，不抛异常。"""
 
@@ -231,6 +248,7 @@ class Verifier:
         gateway: ExecutionGateway | None = None,
         runner: TestRunner | None = None,
         extra_args: Sequence[str] = (),
+        coverage_min: float = 0.0,
     ) -> None:
         self.timeout_s = float(timeout_s)
         self.gateway = gateway or ExecutionGateway(ExecutionPolicy(max_output_chars=200_000))
@@ -240,6 +258,8 @@ class Verifier:
         # 例如宿主禁止删除临时目录时，`go test -work` 会保留 work dir 而不清理，
         # 避免「测试已通过、清理失败改写退出码」被误读成测试失败。
         self.extra_args = list(extra_args)
+        #: 覆盖率门槛（0 = 关闭）。开启后 python 栈会带 --cov，未达标视为失败。
+        self.coverage_min = float(coverage_min)
 
     def detect(self, project_dir: Path) -> TestStack:
         return self.runner.detect(project_dir)
@@ -286,6 +306,19 @@ class Verifier:
             "no:cacheprovider",
             *[str(item) for item in test_files],
         ]
+
+    def _coverage_args(self, ctx: AgentContext, stack: TestStack) -> tuple[list[str], str]:
+        """覆盖率门槛的追加参数；不可用时返回原因（不静默、不伪造）。"""
+        if self.coverage_min <= 0:
+            return [], ""
+        if stack.name != "python":
+            return [], f"覆盖率门槛仅支持 python 栈（当前 {stack.name}），本轮未判定"
+        if not coverage_plugin_available():
+            return [], "未安装 pytest-cov，覆盖率门槛不可用（不伪造通过率）"
+        roots = _source_roots(ctx.task.get("files") or [])
+        if not roots:
+            return [], "任务未声明实现文件，无法确定 --cov 范围"
+        return [f"--cov={root}" for root in roots] + ["--cov-report=term"], ""
 
     def run(self, ctx: AgentContext, test_files: Sequence[Path]) -> dict[str, Any]:
         assert_tool("verifier", "run_pytest")
@@ -345,6 +378,9 @@ class Verifier:
             }
 
         command = self.command(rels, stack)
+        coverage_args, coverage_note = self._coverage_args(ctx, stack)
+        if coverage_args:
+            command = [*command, *coverage_args]
         request = ExecutionRequest(
             command=command,
             cwd=project_dir,
@@ -397,4 +433,21 @@ class Verifier:
             )
         result["output"] = output[-4000:]
         result["stack"] = stack.name
+        if self.coverage_min > 0:
+            verdict = (
+                evaluate(output, self.coverage_min)
+                if coverage_args
+                else CoverageVerdict(status="unsupported", minimum=self.coverage_min, detail=coverage_note)
+            )
+            result["coverage"] = verdict.to_dict()
+            if verdict.status == "failed":
+                result["passed"] = False
+                result["failure_items"] = [
+                    *list(result.get("failure_items") or []),
+                    {
+                        "case": "<coverage>",
+                        "error": verdict.detail,
+                        "action": "补齐覆盖失败分支的用例，或经评审显式下调 SPECFLOW_COVERAGE_MIN",
+                    },
+                ]
         return result

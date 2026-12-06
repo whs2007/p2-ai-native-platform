@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import socket
 import threading
 import time
 from collections.abc import Iterator, Mapping, Sequence
@@ -60,6 +61,36 @@ def _harden(path: Path) -> None:
         os.chmod(path, 0o600)
     except OSError:
         pass
+
+
+_LOCAL_HOST = os.environ.get("COMPUTERNAME", socket.gethostname())
+
+
+def _pid_alive(pid: int) -> bool:
+    """进程是否存活。Windows 走 OpenProcess（os.kill(pid, 0) 在 NT 上语义不对）；
+    POSIX 用信号 0 探活。无法判定时保守返回 True（宁可等，不偷活人的锁）。"""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            kernel32 = ctypes.windll.kernel32
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if not handle:
+                return False
+            kernel32.CloseHandle(handle)
+            return True
+        except Exception:
+            return True  # 判定不了：保守
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # 无权限/其它错误：进程大概率还在
 
 
 class AuditLog:
@@ -201,24 +232,61 @@ class AuditLog:
             except OSError:
                 return False
 
-    def _lock_is_stale(self) -> bool:
+    def _lock_owner(self) -> tuple[int, str]:
+        """读锁文件里的 (pid, host)；内容为空/损坏返回 (0, "")。
+
+        注意存在「O_EXCL 创建成功、payload 尚未写入」的窗口：此时读到空文件，
+        由调用方退回 mtime 老化判定。
+        """
         try:
             info = json.loads(self.lock_path.read_text(encoding="utf-8"))
-            created = float(info.get("ts") or 0)
-            if created > 0 and time.time() - created > LOCK_STALE_SECONDS:
-                return True
-        except (OSError, ValueError, TypeError, AttributeError):
-            pass
+        except (OSError, ValueError, TypeError):
+            return 0, ""
+        if not isinstance(info, dict):
+            return 0, ""
+        try:
+            pid = int(info.get("pid") or 0)
+        except (TypeError, ValueError):
+            pid = 0
+        return pid, str(info.get("host") or "")
+
+    def _lock_is_stale(self) -> bool:
+        """锁是否可抢。
+
+        规则：**持有者进程已死才允许偷**；进程还活着时，TTL（5s）到点也不偷。
+        为什么不能按墙钟偷：慢文件系统（杀软实时扫描、原子写重试）会让单次
+        emit 突破 5s，等待方会把活人手里的锁当死锁抢走，两个写入者用同一份
+        head 计算出相同的 seq——审计链直接出现重复节点（2026-12 在
+        Windows + Defender 环境实测复现，链文件出现 [1,2,1,3,3,...]）。
+
+        活锁兜底是既定的 contention 路径：等待方到 deadline 拿不到锁就抛
+        `AuditContention`（ADR-013：写不进去就拒绝，绝不带病上链）。
+        进程崩溃时锁文件里的 pid 立即探活失败，回收不再需要等满 TTL。
+        异机锁（host 不同）无法判定进程死活，保守不偷，交给 contention 兜底。
+        """
+        pid, host = self._lock_owner()
+        if pid > 0:
+            if host and host != _LOCAL_HOST:
+                return False
+            return not _pid_alive(pid)
+        # 锁内容不可读：退回 mtime 老化判定（创建与写入之间的短暂窗口 / 损坏文件）
         try:
             return time.time() - self.lock_path.stat().st_mtime > LOCK_STALE_SECONDS
         except OSError:
             return False
 
     def _release(self) -> None:
-        try:
-            self.lock_path.unlink()
-        except OSError:
-            pass
+        # Windows 上 unlink 会与其他线程/进程的读句柄冲突（CRT 打开不含
+        # FILE_SHARE_DELETE），失败必须重试而不是静默吞掉——否则锁文件永久
+        # 残留，所有等待方都会等到 contention 超时（2026-12 实测）。
+        for _ in range(100):
+            try:
+                self.lock_path.unlink()
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                time.sleep(0.01)
 
     # ------------------------------------------------------------------ #
     # 写入

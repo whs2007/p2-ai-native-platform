@@ -38,6 +38,30 @@
   `unverified` 并附原因，不把「命令形状正确」说成「隔离已生效」。取舍见
   [ADR-023](./docs/adr/023-执行边界统一网关与多栈验证.md)。
 
+### A3 · 主链路深度：回退、影响面、最小改动、质量门槛
+
+- **阶段级回退** `specflow rewind <stage>`（`specflow/engine/rewind.py`）：`state.stage` 退到目标阶段，
+  目标及下游产物降级 `draft`、清 `approved_by`、人门重置 `pending`，写 `stage.rewind` 审计事件与阶段事件流。
+  **不删文件**——历史必须可追，重做由状态机驱动而不是 `rm`。`--dry-run` 先看计划，`--json` 给自动化用。
+- **设计门看影响面**（`specflow/artifacts/schema.py`）：`design.md` 必备章节增加「依赖面」「回滚面」，
+  附录必填 `dependencies[{name,type,note}]` 与 `rollback{strategy,steps,verify}`；
+  `strategy=none`、空 `steps`、缺 `verify` 直接判不通过，`gate approve design` 与 `status --check` 用同一套断言。
+- **patch 式编辑**（`specflow/patch.py` + `Executor`）：`files[]` 支持 `{path, patch}` 打 unified diff，
+  只改必要行；目标文件必须已存在、上下文必须逐行匹配、结果不得为空，任何一条不满足就 `GateBlocked`
+  并给出期望/实际。**宁可失败不可猜**——错位的补丁比没打补丁危险。零第三方依赖。
+- **覆盖率门槛**（`specflow/quality.py`）：`SPECFLOW_COVERAGE_MIN`（默认 0=关闭）开启后，python 栈带
+  `--cov=<任务实现根>`，未达标判本轮失败并回注原因；`pytest-cov` 缺失记 `unsupported`，不伪造通过率。
+  CI 同步加 `--cov-fail-under=70`（实测基线 72%，B2 后抬到 75）。取舍见
+  [ADR-024](./docs/adr/024-主链路深度与质量门槛.md)。
+- **修复：审计锁的"活人锁被偷"竞态**（`specflow/enterprise/audit.py`）。旧实现按墙钟 TTL（5s）判定
+  锁过期即可抢占——慢文件系统（杀软实时扫描）下单次 emit 突破 5s，等待方把活人手里的锁当死锁
+  抢走，两个写入者用同一份 head 算出相同 seq，审计链出现重复节点（实测复现 `[1,2,1,3,3,...]`）。
+  现改为：**持有者进程已死才允许偷**（Windows 走 OpenProcess 探活），活进程到点也不偷、走既定
+  contention 拒绝路径；`_release` 的 unlink 加重试（Windows 上与并发读句柄冲突会静默失败导致
+  锁残留）。附带修复：`test_backends` 的 DSH 信任预置用例改用 `DSH_HOME` 隔离，不再写真实用户主目录。
+- 未做：任务级并行（git worktree 隔离）仍为串行；worktree + 状态锁 + 合并冲突在 Windows/受限环境下
+  不确定性过高，硬做只会得到一个"有时绿有时红"的并行器。
+
 ### 已知边界
 
 - **mock 档不能生成 Go 代码**：mock LLM 是查表，只能产出登记过的 Python 产物。Go 仓库进 S5 时，

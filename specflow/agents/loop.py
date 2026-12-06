@@ -118,7 +118,9 @@ class TDDRunner:
         self.store = store
         self.state_store = state_store
         self.indexer = indexer
-        self.verifier = verifier or Verifier()
+        self.verifier = verifier or Verifier(
+            coverage_min=float(getattr(settings, "coverage_min", 0.0) or 0.0)
+        )
         self.save_artifacts = save_artifacts
         self.planner = Planner(llm)
         self.test_writer = TestWriter(llm)

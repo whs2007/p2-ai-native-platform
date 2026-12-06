@@ -1,4 +1,14 @@
-"""Executor：在任务声明范围内写实现（docs/07 §5.8）。"""
+"""Executor：在任务声明范围内写实现（docs/07 §5.8）。
+
+两种落盘方式（`files[]` 每条二选一）：
+
+- `content`：整文件写入。新建文件只能用它；
+- `patch`：unified diff（`@@ -a,b +c,d @@`），只改必要行，保留文件其余内容与格式。
+
+为什么要有 patch：整文件重写会顺手改掉无关代码、丢掉别人的改动、放大 diff 审阅成本。
+TDD 的第 2 轮开始，正确做法是"只补没过的那个分支"，不是重写整个文件。
+补丁打不上就**直接失败**（`GateBlocked` + 期望/实际），不做模糊匹配——错位的补丁比没补更危险。
+"""
 
 from __future__ import annotations
 
@@ -15,7 +25,8 @@ from specflow.agents.base import (
 from specflow.agents.roles import assert_tool
 from specflow.errors import GateBlocked
 from specflow.output_schemas import OUTPUT_SCHEMAS
-from specflow.util import atomic_write_text
+from specflow.patch import PatchError, apply_unified_diff, count_hunks
+from specflow.util import atomic_write_text, read_text
 
 __all__ = ["IMPL_SCHEMA", "Executor"]
 
@@ -25,7 +36,9 @@ _SYSTEM_INSTRUCTION = (
     "你是 TDD 的 Executor。测试已经先落盘；现在只写让测试变绿的最小实现。"
     "严禁修改、删除、重命名 tests/ 下的测试文件；只写 tasks.md 任务 files[] 内的实现文件。"
     "如果上下文里有 failure_items，逐条针对失败原因修复，不要重写无关代码。\n"
-    "输出字段：{\"files\": [{\"path\": \"src/xxx.py\", \"content\": \"...\"}]}"
+    "输出字段：{\"files\": [{\"path\": \"src/xxx.py\", \"content\": \"...\"}]}。\n"
+    "新建文件用 content；文件已存在时优先用 patch（unified diff，含 @@ -a,b +c,d @@ 行），"
+    "只改必要行。content 与 patch 每条只能给一个。"
 )
 
 
@@ -55,17 +68,44 @@ class Executor(BaseAgent):
         prepared: list[tuple[Path, str, str]] = []
         for item in files:
             if not isinstance(item, Mapping):
-                raise GateBlocked("Executor 的 files[] 元素必须是 {path, content}")
+                raise GateBlocked("Executor 的 files[] 元素必须是 {path, content} 或 {path, patch}")
             raw_path = str(item.get("path") or "").strip()
-            content = item.get("content")
             if not raw_path:
                 raise GateBlocked("Executor 的文件缺少 path")
-            if not isinstance(content, str) or not content.strip():
-                raise GateBlocked(f"Executor 的文件 {raw_path} content 为空")
             rel = ensure_scope(raw_path, ctx=ctx, role="executor")
-            prepared.append((ctx.project_dir / rel, content, rel))
+            target = ctx.project_dir / rel
+            prepared.append((target, self._resolve_content(item, target, rel), rel))
         written: list[Path] = []
         for target, content, _rel in prepared:
             atomic_write_text(target, content)
             written.append(target)
         return written
+
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _resolve_content(item: Mapping[str, Any], target: Path, rel: str) -> str:
+        """把 `{content}` 或 `{patch}` 解析成最终要写入的文本。"""
+        content = item.get("content")
+        patch = item.get("patch")
+        if content is not None and patch is not None:
+            raise GateBlocked(f"Executor 的文件 {rel} 同时给了 content 与 patch，只能二选一")
+        if content is not None:
+            if not isinstance(content, str) or not content.strip():
+                raise GateBlocked(f"Executor 的文件 {rel} content 为空")
+            return content
+        if patch is None:
+            raise GateBlocked(f"Executor 的文件 {rel} 既没有 content 也没有 patch")
+        if not isinstance(patch, str) or not patch.strip():
+            raise GateBlocked(f"Executor 的文件 {rel} patch 为空")
+        if not target.exists():
+            raise GateBlocked(f"Executor 的补丁目标不存在：{rel}（新建文件请用 content 整文件写入）")
+        try:
+            applied = apply_unified_diff(read_text(target), patch)
+        except PatchError as exc:
+            raise GateBlocked(
+                f"Executor 的补丁无法应用：{rel}（{count_hunks(patch)} 个 hunk）——{exc}。"
+                "请修正补丁上下文，或改用 content 整文件写入。"
+            ) from exc
+        if not applied.text.strip():
+            raise GateBlocked(f"Executor 的补丁会把 {rel} 改成空文件，已拒绝")
+        return applied.text

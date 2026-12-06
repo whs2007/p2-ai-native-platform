@@ -139,6 +139,8 @@ class Settings:
     execution_container_image: str = "python:3.11-slim"
     execution_memory_limit: str = "1g"
     execution_cpu_limit: float = 1.0
+    #: 覆盖率门槛（百分比）。0 = 关闭；>0 时 verifier 的 python 栈会带 --cov 并判定
+    coverage_min: float = 0.0
 
     # ------------------------------------------------------------------ #
     # 派生路径
@@ -329,6 +331,7 @@ class Settings:
             execution_container_image=str(pick("SPECFLOW_EXECUTION_IMAGE", "python:3.11-slim")),
             execution_memory_limit=str(pick("SPECFLOW_EXECUTION_MEMORY", "1g")),
             execution_cpu_limit=_as_float(pick("SPECFLOW_EXECUTION_CPU", 1.0), 1.0),
+            coverage_min=_as_float(pick("SPECFLOW_COVERAGE_MIN", 0.0), 0.0),
         )
 
     def with_overrides(self, **kw: Any) -> Settings:

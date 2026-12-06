@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
 import sys
@@ -108,6 +109,63 @@ def test_two_processes_sharing_audit_dir_keep_chain_intact(tmp_path: Path) -> No
     seqs = [event["seq"] for event in log.iter_events()]
     assert seqs == list(range(1, len(seqs) + 1)), seqs
     assert sum(outputs) == len(seqs), (outputs, len(seqs))
+
+
+# ---------------------------------------------------------------------- #
+# 锁回收：持有者进程已死才允许偷；活进程的锁永不偷（ADR-013 补丁）
+# ---------------------------------------------------------------------- #
+def test_stale_lock_with_dead_pid_is_reclaimed(tmp_path: Path) -> None:
+    """锁文件里的 pid 已死：即使 TTL 未到也立即回收，不等满 5s。"""
+    import socket
+
+    from specflow.enterprise import audit as audit_module
+
+    root = tmp_path / "audit"
+    root.mkdir(parents=True)
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(timeout=30)
+    dead_pid = proc.pid
+    # Popen 对象持有子进程句柄：句柄不关，Windows 上 OpenProcess 仍会成功
+    del proc
+    gc.collect()
+    assert not audit_module._pid_alive(dead_pid)
+    lock = root / ".chain.lock"
+    lock.write_text(
+        json.dumps({"pid": dead_pid, "host": socket.gethostname(), "ts": time.time()}),
+        encoding="utf-8",
+    )
+    log = audit_module.AuditLog(root)
+    started = time.monotonic()
+    assert log._acquire() is True
+    assert time.monotonic() - started < 2, "死进程的锁应当被立即回收"
+    log._release()
+
+
+def test_alive_holder_lock_is_never_stolen(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """持有者进程还活着：墙钟 TTL 到点也不偷，等待方走 contention 拒绝路径。
+
+    背景：慢 FS（杀软实时扫描）会让单次 emit 突破 5s，按墙钟偷锁会重复 seq。
+    """
+    import os
+    import socket
+
+    from specflow.enterprise import audit as audit_module
+
+    monkeypatch.setattr(audit_module, "LOCK_STALE_SECONDS", 0.3)
+    root = tmp_path / "audit"
+    root.mkdir(parents=True)
+    lock = root / ".chain.lock"
+    lock.write_text(
+        json.dumps({"pid": os.getpid(), "host": socket.gethostname(), "ts": time.time() - 3600}),
+        encoding="utf-8",
+    )
+    log = audit_module.AuditLog(root)
+    with pytest.raises(audit_module.AuditContention):
+        log.emit(action="probe", actor="test")
+    # 锁文件没被偷走，仍在
+    assert lock.is_file()
+    # 走 release 的重试路径清掉它，避免污染其它用例
+    os.remove(lock)
 
 
 # ---------------------------------------------------------------------- #

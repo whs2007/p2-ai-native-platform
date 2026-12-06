@@ -122,7 +122,11 @@ ignore_errors = true
 # --------------------------------------------------------------------------- #
 [tool.bandit]
 exclude_dirs = [".tmp", "_local-notes", "build", "dist", "tests"]
-skips = ["B404", "B603", "B607"]
+# 只留高危；以下为已评审的低危噪声：
+# B101 assert——templates/test_unit.py 是下发给目标仓库的测试模板，assert 是其本职；
+# B110 try/except-pass——可选能力探测的既定模式（fail-soft），fail-closed 路径不走这里；
+# B311 random——只用于重试抖动，不涉密。
+skips = ["B101", "B110", "B311", "B404", "B603", "B607"]
 
 [tool.coverage.run]
 source = ["specflow"]

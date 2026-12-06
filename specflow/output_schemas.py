@@ -251,8 +251,14 @@ _TDD_IMPL = {
             "minItems": 1,
             "items": {
                 "type": "object",
-                "required": ["path", "content"],
-                "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                "required": ["path"],
+                "properties": {
+                    "path": {"type": "string"},
+                    # 二选一（由 Executor 强校验）：
+                    # content = 整文件写入（新建文件只能用它）；patch = unified diff 最小改动
+                    "content": {"type": "string"},
+                    "patch": {"type": "string"},
+                },
             },
         }
     },
