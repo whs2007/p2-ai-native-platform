@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from specflow.errors import HookError
-from specflow.hosts import deny_payload, normalize_event
 from specflow.hooks.protocol import (
     EXIT_OK,
     HookInput,
@@ -26,6 +25,7 @@ from specflow.hooks.protocol import (
     inject,
     write_outcome,
 )
+from specflow.hosts import deny_payload, normalize_event
 from specflow.util import append_jsonl, now_iso, today_stamp
 
 #: 事件 → handler 模块（延迟 import，避免 hook 冷启动加载整棵依赖树）

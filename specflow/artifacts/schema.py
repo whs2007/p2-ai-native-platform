@@ -111,7 +111,7 @@ _EXPLORATION_APPENDIX: dict[str, Any] = {
 
 _DESIGN_APPENDIX: dict[str, Any] = {
     "type": "object",
-    "required": ["options", "changes", "risks"],
+    "required": ["options", "changes", "dependencies", "rollback", "risks"],
     "properties": {
         "gate": _STR,
         "options": {
@@ -130,6 +130,32 @@ _DESIGN_APPENDIX: dict[str, Any] = {
                 "type": "object",
                 "required": ["path", "change"],
                 "properties": {"path": _STR1, "change": _STR},
+            },
+        },
+        # 依赖面：显式声明，允许为空数组（"本次不动依赖"也是结论），但字段必须在
+        "dependencies": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["name", "type", "note"],
+                "properties": {
+                    "name": _STR1,
+                    "type": {"type": "string", "enum": ["internal", "third-party", "service"]},
+                    "note": _STR1,
+                },
+            },
+        },
+        # 回滚面：整体回滚策略（与 risks[].rollback 的单条处置互补）
+        "rollback": {
+            "type": "object",
+            "required": ["strategy", "steps", "verify"],
+            "properties": {
+                "strategy": {
+                    "type": "string",
+                    "enum": ["feature-flag", "revert-commit", "version-pin", "none"],
+                },
+                "steps": {"type": "array", "minItems": 1, "items": _STR1},
+                "verify": _STR1,
             },
         },
         "interfaces": {
@@ -325,6 +351,29 @@ def _check_design(artifact: Artifact) -> list[str]:
     for index, item in enumerate(changes):
         if not str(item.get("path") or "").strip():
             issues.append(f"模块改动第 {index + 1} 条缺少文件路径 path")
+    # 依赖面：空数组可以接受（明确"不动依赖"），但新增/变更项必须写清类型与理由
+    data = artifact.appendix() or {}
+    dependencies = data.get("dependencies")
+    if isinstance(dependencies, list):
+        for index, item in enumerate(dependencies):
+            if not isinstance(item, dict):
+                issues.append(f"依赖面第 {index + 1} 条不是对象")
+                continue
+            if not str(item.get("name") or "").strip():
+                issues.append(f"依赖面第 {index + 1} 条缺少依赖名 name")
+            if not str(item.get("note") or "").strip():
+                issues.append(f"依赖面第 {index + 1} 条缺少取舍理由 note")
+    # 回滚面：策略 + 至少一步 + 回滚后的验证方式，缺一不可
+    rollback = data.get("rollback")
+    if isinstance(rollback, dict):
+        strategy = str(rollback.get("strategy") or "").strip()
+        if strategy == "none":
+            issues.append("回滚面 strategy=none 不可接受：至少给出 revert-commit 或 version-pin")
+        steps = rollback.get("steps")
+        if not isinstance(steps, list) or not steps:
+            issues.append("回滚面缺少可执行步骤 rollback.steps")
+        if not str(rollback.get("verify") or "").strip():
+            issues.append("回滚面缺少回滚验证方式 rollback.verify")
     risks = _appendix_items(artifact, "risks")
     if len(risks) < 3:
         issues.append(f"风险至少 3 条（当前 {len(risks)}）")
@@ -444,7 +493,7 @@ ARTIFACT_SCHEMAS: dict[str, ArtifactSchema] = {
     "design.md": ArtifactSchema(
         name="design.md",
         required_meta=("gate",),
-        required_sections=("选型对比", "模块改动", "接口变更", "风险与回滚"),
+        required_sections=("选型对比", "模块改动", "依赖面", "回滚面", "接口变更", "风险与回滚"),
         appendix=_DESIGN_APPENDIX,
         extra_check=_check_design,
     ),

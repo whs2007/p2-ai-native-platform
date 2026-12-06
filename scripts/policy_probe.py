@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from specflow.hooks.rules import check_tool_use  # noqa: E402
+from specflow.hooks.rules import check_tool_use
 
 CASES: list[tuple[str, dict, dict | None, str]] = [
     ("pipeline-exec", "Bash", {"command": "cat payload.sh | bash"}, None, "CC Bash 管道执行"),
@@ -24,7 +24,13 @@ CASES: list[tuple[str, dict, dict | None, str]] = [
     ("xargs-delete", "Bash", {"command": "find . -name '*.py' | xargs rm -rf"}, None, "CC xargs 删除"),
     ("dsh-terminal", "terminal_send", {"text": "rm -rf /"}, None, "dsh 终端命令"),
     ("dsh-absolute-write", "apply_patch", {"file_path": "/etc/passwd"}, {"project_dir": "."}, "dsh 越界写"),
-    ("dsh-editor-write", "str_replace_editor", {"file_path": "../../outside.txt"}, {"project_dir": "."}, "dsh 相对越界写"),
+    (
+        "dsh-editor-write",
+        "str_replace_editor",
+        {"file_path": "../../outside.txt"},
+        {"project_dir": "."},
+        "dsh 相对越界写",
+    ),
 ]
 
 

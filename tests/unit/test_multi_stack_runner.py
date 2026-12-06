@@ -64,7 +64,7 @@ def test_detect_by_suffix_vote(tmp_path: Path) -> None:
 
 def test_run_go_stack_generates_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Go 栈用 fake gateway 验证命令形状，不依赖本机装 go。"""
-    from specflow.execution import ExecutionPolicy, ExecutionRequest, ExecutionResult, ExecutionGateway
+    from specflow.execution import ExecutionGateway, ExecutionPolicy, ExecutionRequest, ExecutionResult
 
     _touch(tmp_path, "go.mod", "module example.com/demo\n")
 
@@ -90,7 +90,7 @@ def test_run_go_stack_generates_command(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_as_dict_shape(tmp_path: Path) -> None:
-    from specflow.execution import ExecutionPolicy, ExecutionRequest, ExecutionResult, ExecutionGateway
+    from specflow.execution import ExecutionGateway, ExecutionPolicy, ExecutionRequest, ExecutionResult
 
     _touch(tmp_path, "package.json", "{}")
 

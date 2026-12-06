@@ -63,9 +63,7 @@ def test_gateway_timeout_returns_124(tmp_path: Path) -> None:
 
 def test_gateway_output_truncated(tmp_path: Path) -> None:
     gw = ExecutionGateway(ExecutionPolicy(max_output_chars=100))
-    result = gw.run(
-        _request([sys.executable, "-c", "print('x'*500)"], tmp_path)
-    )
+    result = gw.run(_request([sys.executable, "-c", "print('x'*500)"], tmp_path))
     assert len(result.stdout) <= 100
 
 

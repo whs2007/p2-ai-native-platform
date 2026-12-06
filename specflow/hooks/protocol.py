@@ -111,7 +111,7 @@ class HookInput:
         tool_name = _text("tool_name")
         return cls(
             raw=raw,
-            event=event_raw,
+            event=event_raw or "",
             session_id=session_id,
             cwd=cwd,
             prompt=_text("prompt"),
@@ -120,7 +120,7 @@ class HookInput:
             tool_response=tool_response if isinstance(tool_response, dict) else {},
             source=_text("source"),
             host=detect_host(raw),
-            kind=normalize_event(event_raw) or event_raw,
+            kind=normalize_event(event_raw) or event_raw or "",
             tool_kind=normalize_tool(tool_name),
         )
 

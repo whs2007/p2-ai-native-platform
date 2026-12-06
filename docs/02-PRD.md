@@ -18,7 +18,7 @@
 flowchart TB
     subgraph L1["交互层（CLI + 文件产物，无前端）"]
         C1["阶段命令<br/>/project-init … /archive（9 条）"]
-        C2["管理命令<br/>specflow init/run/status/gate/hook/doctor/restore/unlock"]
+        C2["管理命令<br/>specflow init/run/status/gate/hook/doctor/restore/rewind/unlock"]
     end
     subgraph L2["编排层"]
         E1["阶段引擎<br/>StageRunner + StateStore"]
@@ -65,7 +65,7 @@ flowchart TB
 | F2.1 | PRD 输入（本地） | P0 | `/prd-input <path>` 读取本地 PRD 并结构化 | 生成 `prd.md`，附录 `requirements[]` ≥1 且每条含编号、描述、验收标准 |
 | F2.2 | PRD 输入（docs-shuttle） | P1 | `/prd-input --doc DOC-2041` 从 mock 平台下载/认领文档 | 调 mock 接口成功，产物 `source` 记录 `doc_id` 与图片识别摘要 |
 | F2.3 | 综合探索 | P0 | `/explore` 输出受影响模块、现有约束、未知项清单 | `exploration.md` 附录含三节；未知项 ≥1 条且标注"待确认" |
-| F2.4 | 技术方案生成 | P0 | `/tech-design` 产出选型对比、模块改动、接口、风险与回滚 | 附录选型 ≥2 个备选；模块改动列出文件路径；风险 ≥3 条且各含回滚 |
+| F2.4 | 技术方案生成 | P0 | `/tech-design` 产出选型对比、模块改动、依赖面、回滚面、接口、风险与回滚 | 附录选型 ≥2 个备选；模块改动列出文件路径；依赖面与回滚面字段齐全（回滚策略不得为 none、步骤 ≥1、含验证方式）；风险 ≥3 条且各含回滚 |
 | F2.5 | 方案人工门控 | P0 | `design.md` 进入 `draft`，必须 `gate approve design` 才可进入 S4 | 未 approve 时 `/plan-task` 被阻断，退出码 2，提示中含 `design.md` |
 | F2.6 | 任务拆解 | P0 | `/plan-task` 把方案拆为原子任务，写 `tasks.md` | 每任务含 `id`、文件范围、`test_first: true`、预估 ≤4h、验收点 |
 | F3.1 | TDD 计划 | P0 | Planner 依据任务生成步骤计划 `tdd-plan.md` | 附录 `steps[]` 1..8，每步含目标文件与验证方式；非法任务直接拒绝并说明 |
@@ -204,6 +204,7 @@ Hook 必须满足：单次执行 P95 ≤300ms（mock 模式口径）；不联网
 | `specflow gate approve\|reject\|supersede\|revise <name> --as <user> [--note]` | 人工门控；`agents-md` 触发回灌 |
 | `specflow hook <Event>` | hook 入口（读 stdin JSON，写 stdout JSON）；供宿主调用 |
 | `specflow restore <name> [--version n]` | 从 `.spec/backup/` 回滚产物（如 `restore design.md`） |
+| `specflow rewind <stage> [--reason] [--dry-run]` | 阶段级回退：目标阶段及下游产物降级 `draft`、人门重置 `pending`、state 回退并写审计 |
 | `specflow unlock <name> [--force]` | 清理残留写锁（打印持锁 owner/pid 后再删） |
 | `specflow doctor [--json]` | 环境与配置自检（LLM/模式/fixtures/权限） |
 

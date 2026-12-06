@@ -185,6 +185,27 @@ _DESIGN = {
         {"path": "src/visit_plan/importer.py", "change": "新增 import_plans(path: Path) -> list[Plan]。"},
         {"path": "tests/test_importer.py", "change": "新增基础、去重、空行、缺表头、空文件 5 类用例。"},
     ],
+    "dependencies": [
+        {
+            "name": "csv",
+            "type": "internal",
+            "note": "标准库，DictReader 已满足表头校验需求，不引入 pandas。",
+        },
+        {
+            "name": "datetime.date",
+            "type": "internal",
+            "note": "标准库，fromisoformat 负责日期解析与失败报错。",
+        },
+    ],
+    "rollback": {
+        "strategy": "feature-flag",
+        "steps": [
+            "关闭 VISIT_PLAN_IMPORT 开关，导入入口回落到人工流程",
+            "删除本次新增的 importer 模块引用，保留测试作为回归",
+            "重跑 qa-report 确认无残留失败项",
+        ],
+        "verify": "pytest -q 全绿，且 qa-report 三段 verdict 均为 pass",
+    },
     "interfaces": [
         {
             "name": "import_plans(path) -> list[Plan]",

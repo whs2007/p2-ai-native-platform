@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 from collections.abc import Iterable, Mapping
@@ -966,14 +965,26 @@ class StageRunner:
                 ),
             ),
             (
-                "3 接口变更",
+                "3 依赖面",
+                self._md_table(
+                    ["依赖", "类型", "说明"],
+                    [[item["name"], item["type"], item["note"]] for item in (data.get("dependencies") or [])],
+                )
+                or "- （本次不新增/变更依赖）",
+            ),
+            (
+                "4 回滚面",
+                self._rollback_section(data.get("rollback") or {}),
+            ),
+            (
+                "5 接口变更",
                 self._md_table(
                     ["接口", "说明"],
                     [[item["name"], item["detail"]] for item in (data.get("interfaces") or [])],
                 ),
             ),
             (
-                "4 风险与回滚",
+                "6 风险与回滚",
                 self._md_table(
                     ["#", "风险", "缓解", "回滚"],
                     [
@@ -987,6 +998,8 @@ class StageRunner:
             "gate": "design",
             "options": data["options"],
             "changes": data["changes"],
+            "dependencies": data.get("dependencies", []),
+            "rollback": data.get("rollback", {}),
             "interfaces": data.get("interfaces", []),
             "risks": data["risks"],
         }
@@ -1435,6 +1448,18 @@ class StageRunner:
         if not body:
             return "（无）"
         return "\n".join([header, divider, *body])
+
+    @staticmethod
+    def _rollback_section(rollback: Mapping[str, Any]) -> str:
+        """回滚面：策略 + 有序步骤 + 回滚后的验证方式（设计门必审三项）。"""
+        strategy = str(rollback.get("strategy") or "未给出")
+        steps = [str(item) for item in (rollback.get("steps") or []) if str(item).strip()]
+        verify = str(rollback.get("verify") or "").strip()
+        lines = [f"- 策略：`{strategy}`"]
+        lines.extend(f"{index}. {step}" for index, step in enumerate(steps, 1))
+        if verify:
+            lines.append(f"- 回滚验证：{verify}")
+        return "\n".join(lines)
 
     @staticmethod
     def _join(sections: Iterable[tuple[str, str]], appendix: Mapping[str, Any]) -> str:

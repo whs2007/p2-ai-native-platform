@@ -6,11 +6,12 @@ Claude Code 的 shell-hook 协议是本项目的原生协议，adapter 只保留
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from specflow.hosts.base import HostEvent, host_event_from_payload
 
-__all__ = ["HOST", "parse", "event_name"]
+__all__ = ["HOST", "event_name", "parse"]
 
 HOST = "claude-code"
 

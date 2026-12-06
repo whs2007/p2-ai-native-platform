@@ -143,14 +143,14 @@ def handle(payload: HookInput, settings: Any) -> HookOutcome:
 
             # 与 runner 的落盘语义对齐：登记产物 + 同阶段推进状态。
             state_store = StateStore(settings.state_path)
-            state = state_store.load()
+            loaded_state = state_store.load()
             producing_stage = ""
             for candidate in load_stages(settings.skills_dir).values():
                 if artifact_name in candidate.produces:
                     producing_stage = candidate.id
                     break
             advanced = False
-            if producing_stage and state.stage == producing_stage:
+            if producing_stage and loaded_state.stage == producing_stage:
                 state_store.record_artifact(
                     artifact_name,
                     int(version or 1),

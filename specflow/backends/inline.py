@@ -26,7 +26,7 @@ class InlineBackend:
         from specflow.util import parse_kv_flags
 
         settings = Settings.load(project_dir=Path(project_dir))
-        words = _split_words(command)
+        words = _split_words([command])
         if not words:
             return BackendResult(command, command, self.name, False, notes=["空命令"])
         stage_command = words[0] if words[0].startswith("/") else "/" + words[0]

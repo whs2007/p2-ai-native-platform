@@ -105,6 +105,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_restore.add_argument("--version", type=int, default=None, help="版本号，默认倒数第一个备份")
     p_restore.set_defaults(func=cmd_restore)
 
+    p_rewind = sub.add_parser("rewind", help="阶段级回退：把流水线退回到指定阶段并重做下游")
+    p_rewind.add_argument("stage", help="目标阶段：S3 / /tech-design / tech-design")
+    p_rewind.add_argument("--as", dest="as_user", default=None, help="操作人（写入 state.json）")
+    p_rewind.add_argument("--reason", default=None, help="回退原因（写审计与门控说明）")
+    p_rewind.add_argument("--dry-run", action="store_true", help="只展示计划，不落盘")
+    p_rewind.add_argument("--json", action="store_true", help="输出 JSON")
+    p_rewind.set_defaults(func=cmd_rewind)
+
     p_unlock = sub.add_parser("unlock", help="清理残留写锁")
     p_unlock.add_argument("name", help="产物名，如 design.md")
     p_unlock.add_argument("--force", action="store_true", help="确认清理")
@@ -692,6 +700,41 @@ def cmd_restore(args: argparse.Namespace, settings: Settings) -> int:
     )
     state_store.save(state)
     print(f"[specflow] 已回滚 {artifact.name} 到 v{artifact.version}（hash {artifact.hash}）")
+    return 0
+
+
+def cmd_rewind(args: argparse.Namespace, settings: Settings) -> int:
+    from specflow.engine.rewind import apply_rewind, plan_rewind
+    from specflow.identity import resolve_operator
+
+    if args.dry_run:
+        plan = plan_rewind(settings, args.stage)
+        if args.json:
+            print(json.dumps(plan.to_dict(), ensure_ascii=False, indent=2))
+            return 0
+        if plan.noop:
+            print(f"[specflow] 已在 {plan.target}（{plan.command}），无需回退。")
+            return 0
+        print(f"[specflow] 计划回退 {plan.current} → {plan.target}（{plan.command} {plan.title}）")
+        for item in plan.items:
+            print(f"  - {item.name}：{item.status} → draft（{item.stage}）")
+        if plan.gates:
+            print(f"  人门重置 pending：{', '.join(plan.gates)}")
+        if plan.missing:
+            print(f"  尚未生成的产物：{', '.join(plan.missing)}")
+        print("  （--dry-run，未写盘）")
+        return 0
+
+    result = apply_rewind(
+        settings,
+        args.stage,
+        by=resolve_operator(settings, args.as_user),
+        reason=args.reason,
+    )
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(result["summary"])
     return 0
 
 

@@ -3,6 +3,47 @@
 本文件记录 specflow 的可发布变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循语义化版本。**验证数据与过程汇报不放这里，也不放 README**。
 
+## [Unreleased]
+
+### A1 · 双宿主事件归一与执行后端双模
+
+把「这套东西到底是不是 Hooks 底座」这个问题变成可验证的两条路径，而不是靠文档声明。
+
+- **宿主归一** `specflow/hosts/`：Claude Code 与 DeepSeek Harness 的事件/工具名归一到同一模型；
+  未知宿主、未知工具名**不静默通过**（fail-closed）。取舍见 [ADR-022](./docs/adr/022-双宿主事件模型.md)。
+- **执行后端双模** `specflow/backends/`：`inline`（进程内）与 `host`（交宿主执行）共享同一状态机与
+  产物契约，`scripts/host_parity.py` 对两条路径做等价性对拍。
+- **宿主预置** `scripts/host_e2e.py`：dsh 的 `.dsh/hooks.json` 信任指纹可程序化预置（sha256），
+  不依赖手工点“信任”。
+- 注入体积实测 `scripts/inject_report.py`（SessionStart / UserPromptSubmit 上限），
+  危险命令样例 `scripts/policy_probe.py`。
+
+### A2 · 执行边界：统一网关 + 多栈测试验证
+
+- **`ExecutionGateway`**（`specflow/execution/gateway.py`）：所有子进程唯一入口 ——
+  `check_command` 策略裁决 → 资源限制（超时 / 输出上限 / 环境净化）→ 可选容器（只读挂载 + 断网 + mem/cpu）。
+  策略异常与无人值守下的 `confirm` 一律 fail-closed；能力边界仍只由 `hooks/rules.py` 裁决，不双实现。
+- **多栈测试运行器**（`specflow/execution/runners.py`）：按仓库证据识别 `python` / `go` / `node`，
+  无证据时明确 `unknown`（不支持，不猜）。
+- **`Verifier` 多栈化**（`specflow/agents/verifier.py`）：不再把 `pytest` 写死。python 走 pytest 并保留
+  `-o addopts=` / `-p no:cacheprovider` 两条历史细节；go 走 `go test -v ./...`（**必须 `-v`**，否则没有
+  `--- PASS:` 行，用例数一个都数不出来）；node 走 `npm test`，读不到 TAP 计数就把 total 记 0 ——
+  不编数字进 `tdd-report`。**工具链缺失（go/npm 不在 PATH）不是测试失败**，单独给出
+  「本轮未执行任何测试，不判定为通过」。
+- **Go 目标仓库样例** `fixtures/go-service`：最小可用 Go 项目（门店编号规范化 + 3 条真测试），
+  作为多栈验证的真目标，而不是用假命令名糊过去。
+- **证据脚本** `scripts/a2_evidence.py`：一次性给出四组结论 —— 破坏性命令在网关处被 deny 且文件确实未改动、
+  四类仓库的栈识别、Go 真跑（通过 3/3 与失败用例名解析）、容器档可用性。
+  容器档在本机**未验证**（Docker Desktop 需 WSL2，而 `wsl.exe` 被宿主安全策略禁止），报告中写
+  `unverified` 并附原因，不把「命令形状正确」说成「隔离已生效」。取舍见
+  [ADR-023](./docs/adr/023-执行边界统一网关与多栈验证.md)。
+
+### 已知边界
+
+- **mock 档不能生成 Go 代码**：mock LLM 是查表，只能产出登记过的 Python 产物。Go 仓库进 S5 时，
+  *测试执行*环节真实可用（已实测），*代码生成*环节需要 live 模型 —— 两者分开陈述。
+- 容器档隔离效果、真 CI 多环境、真实 OIDC 登录仍属 B 阶段范围。
+
 ## [3.3.0] - 2026-11-09
 
 把「企业研发工具链集成」从一句免责声明变成**两条可验证路径**；真实企业网关仍不接，

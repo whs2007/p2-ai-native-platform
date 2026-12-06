@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from specflow.hooks.manager import _fallback_outcome, canonical_event
+from specflow.hooks.rules import check_tool_use
 from specflow.hosts import (
     detect_host,
     host_event_from_payload,
@@ -12,8 +14,6 @@ from specflow.hosts import (
     normalize_tool,
 )
 from specflow.hosts.dsh import fail_closed_payload, hooks_hash, preseed_trust, trust_state_path
-from specflow.hooks.manager import _fallback_outcome, canonical_event
-from specflow.hooks.rules import check_tool_use
 
 # ---------------------------------------------------------------------- #
 # 事件 / 工具名归一

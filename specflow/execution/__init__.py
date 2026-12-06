@@ -5,19 +5,19 @@
 """
 
 from specflow.execution.gateway import (
+    ExecutionGateway,
     ExecutionPolicy,
     ExecutionRequest,
     ExecutionResult,
-    ExecutionGateway,
     GatewayDenied,
 )
-from specflow.execution.runners import TestRunOutcome, TestRunner, TestStack
+from specflow.execution.runners import TestRunner, TestRunOutcome, TestStack
 
 __all__ = [
+    "ExecutionGateway",
     "ExecutionPolicy",
     "ExecutionRequest",
     "ExecutionResult",
-    "ExecutionGateway",
     "GatewayDenied",
     "TestRunOutcome",
     "TestRunner",

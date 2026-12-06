@@ -7,13 +7,14 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.hosts.normalize import detect_host, normalize_event, normalize_tool
 
-__all__ = ["HostEvent", "host_event_from_payload", "deny_payload"]
+__all__ = ["HostEvent", "deny_payload", "host_event_from_payload"]
 
 
 @dataclass

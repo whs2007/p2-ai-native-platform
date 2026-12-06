@@ -19,6 +19,12 @@ DESIGN_APPENDIX = {
         {"name": "pandas", "pros": "一行读取", "cons": "重依赖"},
     ],
     "changes": [{"path": "src/visit_plan/importer.py", "change": "新增 import_plans"}],
+    "dependencies": [{"name": "csv", "type": "internal", "note": "标准库，够用"}],
+    "rollback": {
+        "strategy": "feature-flag",
+        "steps": ["关闭导入开关", "回退 importer 引用"],
+        "verify": "pytest -q 全绿",
+    },
     "interfaces": [{"name": "import_plans(path)", "detail": "返回 Plan 列表"}],
     "risks": [
         {"id": "RISK-01", "desc": "空行崩溃", "mitigation": "逐行 strip", "rollback": "回退上一版"},
@@ -66,7 +72,9 @@ def _body(sections: list[str], appendix: dict) -> str:
 
 
 def save_design(store: ArtifactStore, *, status: str = "draft", body: str | None = None):
-    body = body or _body(["选型对比", "模块改动", "接口变更", "风险与回滚"], DESIGN_APPENDIX)
+    body = body or _body(
+        ["选型对比", "模块改动", "依赖面", "回滚面", "接口变更", "风险与回滚"], DESIGN_APPENDIX
+    )
     return store.save(
         "design.md",
         body,

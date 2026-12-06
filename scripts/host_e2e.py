@@ -54,7 +54,10 @@ def main() -> int:
     binary = shutil.which(executable)
     if binary is None:
         report = {"ok": False, "error": f"宿主未安装：{executable}", "prepared": prepared}
-        print(json.dumps(report, ensure_ascii=False, indent=2) if args.json else report["error"], file=sys.stderr)
+        print(
+            json.dumps(report, ensure_ascii=False, indent=2) if args.json else report["error"],
+            file=sys.stderr,
+        )
         return 2
 
     env = os.environ.copy()
@@ -92,7 +95,9 @@ def main() -> int:
     }
     reports = project / ".spec" / "reports"
     reports.mkdir(parents=True, exist_ok=True)
-    (reports / "host-e2e.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (reports / "host-e2e.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

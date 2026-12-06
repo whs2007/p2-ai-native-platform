@@ -14,18 +14,18 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping, Sequence
 
 from specflow.errors import HookError
 from specflow.hooks.rules import check_command
 
 __all__ = [
+    "ExecutionGateway",
     "ExecutionPolicy",
     "ExecutionRequest",
     "ExecutionResult",
-    "ExecutionGateway",
     "GatewayDenied",
 ]
 

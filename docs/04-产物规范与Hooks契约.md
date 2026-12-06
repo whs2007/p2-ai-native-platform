@@ -120,7 +120,7 @@ created_at: 2026-10-30T20:14:03+08:00
 updated_at: 2026-10-30T20:31:40+08:00
 source: {type: file, ref: .spec/artifacts/exploration.md}
 summary: 用事件表替换轮询，接口保持兼容，回滚靠开关
-toc: ["1 选型对比", "2 模块改动", "3 接口变更", "4 风险与回滚"]
+toc: ["1 选型对比", "2 模块改动", "3 依赖面", "4 回滚面", "5 接口变更", "6 风险与回滚"]
 hash: 9f2c1a7b4d05
 ---
 ```
@@ -132,7 +132,7 @@ hash: 9f2c1a7b4d05
 | `repo-profile.md` | — | §仓库画像、§命令基线 | `language, package_manager, test_command, entry_points[], convention_files[], commands[{purpose,command}]` | language 非空；commands ≥3；entry_points ≥1 |
 | `prd.md` | `source` | §背景、§需求条目、§验收标准、§范围外 | `requirements[{id,title,desc,acceptance[]}]` | requirements ≥1；id 匹配 `^REQ-\d{2,}$`；每条 acceptance ≥1 |
 | `exploration.md` | — | §受影响模块、§现有约束、§未知项 | `modules[{path,purpose}], constraints[], unknowns[{item,status}]` | modules ≥1；unknowns ≥1 且 `status ∈ {待确认, 已确认, 无}` |
-| `design.md` | `gate` | §选型对比、§模块改动、§接口变更、§风险与回滚 | `options[{name,pros,cons}], changes[{path,change}], risks[{id,desc,mitigation,rollback}]` | options ≥2；changes ≥1 含路径；risks ≥3 且各含 rollback |
+| `design.md` | `gate` | §选型对比、§模块改动、§依赖面、§回滚面、§接口变更、§风险与回滚 | `options[{name,pros,cons}], changes[{path,change}], dependencies[{name,type,note}], rollback{strategy,steps[],verify}, risks[{id,desc,mitigation,rollback}]` | options ≥2；changes ≥1 含路径；dependencies 字段必在（可空数组）；rollback.strategy ∈ {feature-flag,revert-commit,version-pin}（`none` 拒绝）且 steps ≥1、verify 非空；risks ≥3 且各含 rollback |
 | `tasks.md` | `feature_id` | §任务表、§依赖顺序 | `tasks[{id,title,files[],test_first,estimate_h,acceptance[]}]` | 每任务 id 匹配 `^T\d+$`、files ≥1、test_first=true、0<estimate_h≤4、acceptance ≥1 |
 | `tdd-plan.md` | `task_id`, `round` | §步骤、§验证方式 | `steps[{n,goal,files[],verify}]` | steps 1..8；每步 files ≥1、verify 非空 |
 | `tdd-report.md` | `task_id`, `rounds`, `verdict`, `needs_human` | §执行摘要、§失败项、§最终测试结果 | `tasks[{task_id,rounds,verdict,passed,total,failures[]}]` | verdict ∈ {pass,fail,needs_human}；rounds ≥1 |

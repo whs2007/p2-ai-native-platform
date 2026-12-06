@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import os
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 __all__ = [
     "CANONICAL_EVENTS",
@@ -112,7 +113,9 @@ def detect_host(raw: Mapping[str, Any] | None, env: Mapping[str, str] | None = N
         key = _key(event)
         if key in {_key(item) for item in CANONICAL_EVENTS}:
             return "claude-code"
-        if "/" in event or key in {_key(item) for _aliases in _CANONICAL_ALIASES.values() for item in _aliases}:
+        if "/" in event or key in {
+            _key(item) for _aliases in _CANONICAL_ALIASES.values() for item in _aliases
+        }:
             return "dsh"
     if any(key in payload for key in ("turn_id", "agent_id", "sessionId")):
         return "dsh"

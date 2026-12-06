@@ -43,6 +43,9 @@ def build_env(mode: str, owner: str, platform: str = "mock", enterprise: bool = 
         env["SPECFLOW_ENTERPRISE"] = "1"
         env["SPECFLOW_JOB_TIMEOUT_S"] = "60"
         env["SPECFLOW_ORG_ENABLED"] = "1"
+        # 审批权不随默认身份下发（fail-closed）：演示里的操作人充当评审人，
+        # 这里**显式**授予 gate-approver，而不是让默认身份自带审批权。
+        env["SPECFLOW_ENTERPRISE_ROLE"] = "gate-approver"
     return env
 
 

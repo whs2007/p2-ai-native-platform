@@ -46,7 +46,9 @@ class HostBackend:
             for role in _AGENTS:
                 candidate = source / f"{role}.md"
                 if candidate.is_file():
-                    (target / f"{role}.md").write_text(candidate.read_text(encoding="utf-8"), encoding="utf-8")
+                    (target / f"{role}.md").write_text(
+                        candidate.read_text(encoding="utf-8"), encoding="utf-8"
+                    )
                     installed.append(f".claude/agents/{role}.md")
 
         result: dict[str, Any] = {"host": host, "agents": installed}
@@ -55,7 +57,9 @@ class HostBackend:
 
             hooks = root / ".dsh" / "hooks.json"
             hooks.parent.mkdir(parents=True, exist_ok=True)
-            hooks.write_text(json.dumps({"hooks": _DSH_HOOKS}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            hooks.write_text(
+                json.dumps({"hooks": _DSH_HOOKS}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
             result["dsh_trust"] = preseed_trust(root)
             result["dsh_hooks"] = ".dsh/hooks.json"
         return result
@@ -74,7 +78,9 @@ class HostBackend:
         artifacts = sorted(getattr(item, "name", "") for item in loaded)
         problems: list[str] = []
         for artifact in loaded:
-            problems.extend(f"{getattr(artifact, 'name', '?')}: {item}" for item in artifact_schema.validate(artifact))
+            problems.extend(
+                f"{getattr(artifact, 'name', '?')}: {item}" for item in artifact_schema.validate(artifact)
+            )
         return BackendResult(
             stage_id=state.stage,
             command=command,

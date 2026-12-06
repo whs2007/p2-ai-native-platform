@@ -180,6 +180,7 @@ S5 内部是 Planner → Test Writer → Executor → Verifier 的 TDD 闭环；
 | `specflow hook <SessionStart\|UserPromptSubmit\|PreToolUse\|PostToolUse>` | Hook 协议入口（宿主调用） |
 | `specflow doctor [--json]` | 环境/配置自检 |
 | `specflow restore <name> [--version N]` | 从备份回滚产物 |
+| `specflow rewind <stage> [--reason TEXT] [--dry-run]` | 阶段级回退：下游产物降级 draft、人门重置、state 回退并写审计 |
 | `specflow unlock <name> [--force]` | 清理残留写锁 |
 | `specflow auth issue [--as USER] [--role ROLE] [--ttl N]` | 签发 HMAC 身份令牌（企业级档带 kid/jti） |
 | `specflow auth revoke --jti ID [--reason]` | 撤销身份令牌（撤销后审批一律拒绝） |

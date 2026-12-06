@@ -17,12 +17,14 @@ from specflow.execution.gateway import (
     ExecutionResult,
 )
 
-__all__ = ["TestStack", "TestRunner", "TestRunOutcome"]
+__all__ = ["TestRunOutcome", "TestRunner", "TestStack"]
 
 
 @dataclass(frozen=True)
 class TestStack:
     """识别出的测试栈。"""
+
+    __test__ = False  # 类名以 Test 开头，pytest 会误收集（它不是测试类）
 
     name: str  # python | go | node | unknown
     test_command: list[str]
@@ -95,11 +97,19 @@ class TestRunner:
                 votes["node"] = votes.get("node", 0) + 1
             elif suffix == ".py":
                 votes["python"] = votes.get("python", 0) + 1
-        winner = max(votes, key=votes.get) if votes else "unknown"
+        winner = max(votes, key=lambda name: votes[name]) if votes else "unknown"
         if winner == "go":
-            return TestStack("go", ["go", "test", "./..."], ["go", "mod", "download"], ["go", "vet", "./..."], "source suffix")
+            return TestStack(
+                "go",
+                ["go", "test", "./..."],
+                ["go", "mod", "download"],
+                ["go", "vet", "./..."],
+                "source suffix",
+            )
         if winner == "node":
-            return TestStack("node", ["npm", "test"], ["npm", "install"], ["npm", "run", "lint"], "source suffix")
+            return TestStack(
+                "node", ["npm", "test"], ["npm", "install"], ["npm", "run", "lint"], "source suffix"
+            )
         if winner == "python":
             return TestStack(
                 "python",

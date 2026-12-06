@@ -49,7 +49,9 @@ def diff(left: dict, right: dict) -> list[str]:
     left_names = set(left["artifacts"])
     right_names = set(right["artifacts"])
     if left_names != right_names:
-        issues.append(f"artifact set: {sorted(left_names - right_names)} / {sorted(right_names - left_names)}")
+        issues.append(
+            f"artifact set: {sorted(left_names - right_names)} / {sorted(right_names - left_names)}"
+        )
     for name in sorted(left_names & right_names):
         a, b = left["artifacts"][name], right["artifacts"][name]
         if a["status"] != b["status"]:

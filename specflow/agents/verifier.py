@@ -1,15 +1,26 @@
-"""Verifier：真跑 pytest，解析通过/失败并产出 failure_items（docs/07 §5.8）。
+"""Verifier：真跑目标仓库的测试，解析通过/失败并产出 failure_items（docs/07 §5.8）。
 
-命令固定为
-`[sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider", *rel_test_files]`，
-cwd=项目根，不做任何 mock —— TDD 的“自证”必须来自真实测试进程。
+**多栈（A2-2/A2-3）**：不再把 `pytest` 写死在命令里，而是先用
+`TestRunner.detect()` 按仓库证据选栈，再按栈派发命令与解析器：
+
+| 栈 | 命令 | 解析 |
+|---|---|---|
+| python | `python -m pytest -q -o addopts= -p no:cacheprovider <files>` | `parse_pytest_output`（用例计数精确） |
+| go | `go test -v ./...` | `parse_go_test_output`（按 `--- PASS/FAIL:` 计数） |
+| node | `npm test` | `parse_generic_output`（只判退出码，不伪造用例数） |
+| unknown | 不执行 | 明确 unsupported，不伪造通过 |
+
+两条硬约束：
+
+1. **不做任何 mock** —— TDD 的“自证”必须来自真实测试进程；
+2. **工具链缺失就明说** —— `go` / `npm` 不在 PATH 时返回「工具链缺失」的
+   failure_item，而不是把 `FileNotFoundError` 当测试失败，也不是伪造 passed。
 """
 
 from __future__ import annotations
 
-import os
 import re
-import subprocess
+import shutil
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -17,10 +28,22 @@ from typing import Any
 
 from specflow.agents.base import AgentContext
 from specflow.agents.roles import assert_tool
-from specflow.execution import ExecutionGateway, ExecutionPolicy, GatewayDenied
+from specflow.execution import (
+    ExecutionGateway,
+    ExecutionPolicy,
+    ExecutionRequest,
+    GatewayDenied,
+    TestRunner,
+    TestStack,
+)
 from specflow.util import rel_posix
 
-__all__ = ["Verifier", "parse_pytest_output"]
+__all__ = [
+    "Verifier",
+    "parse_generic_output",
+    "parse_go_test_output",
+    "parse_pytest_output",
+]
 
 _COUNT_PATTERNS = {
     "passed": re.compile(r"(\d+)\s+passed\b"),
@@ -89,25 +112,169 @@ def parse_pytest_output(output: str, returncode: int | None = None) -> dict[str,
     }
 
 
+_GO_RESULT = re.compile(r"^--- (PASS|FAIL|SKIP):\s+(\S+)", re.MULTILINE)
+_GO_INDENTED = re.compile(r"^(?:\s{2,}|\t)(.+)$", re.MULTILINE)
+_GO_PKG_FAIL = re.compile(r"^FAIL\s+(\S+)", re.MULTILINE)
+_GO_BUILD_LINE = re.compile(r"^(?:#\s+\S+|\S+\.go:\d+:\d+:.*)$", re.MULTILINE)
+_TAP_COUNTS = {
+    "passed": re.compile(r"^#\s*pass\s+(\d+)", re.MULTILINE | re.IGNORECASE),
+    "failed": re.compile(r"^#\s*fail\s+(\d+)", re.MULTILINE | re.IGNORECASE),
+}
+
+
+def parse_go_test_output(output: str, returncode: int | None = None) -> dict[str, Any]:
+    """把 `go test -v` 输出解析为与 pytest 同形的结果。
+
+    Go 不像 pytest 那样在末尾给汇总行，计数只能从 `--- PASS/FAIL:` 逐条数。
+    因此命令里必须带 `-v`，否则一个用例都数不出来（那时只剩退出码可用）。
+    编译失败没有 `---` 行，改抓 `pkg/file.go:line:col: msg` 这类构建错误。
+    """
+    passed_count = 0
+    failed_count = 0
+    failure_items: list[dict[str, str]] = []
+    matches = list(_GO_RESULT.finditer(output))
+
+    for index, match in enumerate(matches):
+        verdict, name = match.group(1), match.group(2)
+        if verdict == "PASS":
+            passed_count += 1
+            continue
+        if verdict == "SKIP":
+            continue
+        failed_count += 1
+        # 失败详情是紧随其后、被缩进（空格或 tab）的行；到下一个 `---` 或空行为止。
+        block_end = matches[index + 1].start() if index + 1 < len(matches) else len(output)
+        block = output[match.end() : block_end]
+        details = [line.strip() for line in _GO_INDENTED.findall(block)][:3]
+        failure_items.append(
+            {
+                "case": name,
+                "error": ("；".join(details) or "go test 报告失败")[:500],
+                "action": "按该用例的断言修正实现后重跑 go test",
+            }
+        )
+
+    if returncode not in (0, None) and not failed_count:
+        build_errors = [line.strip() for line in _GO_BUILD_LINE.findall(output)][:3]
+        pkg = _GO_PKG_FAIL.search(output)
+        detail = "；".join(build_errors) or (
+            f"go test 退出码 {returncode}" if not pkg else f"包 {pkg.group(1)} 失败"
+        )
+        failure_items.append(
+            {
+                "case": "<go test>",
+                "error": detail[:500],
+                "action": "先修复编译/依赖错误（go vet、go mod tidy）后重跑",
+            }
+        )
+
+    total = passed_count + failed_count
+    return {
+        "passed": bool(returncode == 0 and failed_count == 0 and passed_count > 0),
+        "passed_count": passed_count,
+        "total": total,
+        "failure_items": failure_items,
+        "output": output,
+    }
+
+
+def parse_generic_output(output: str, returncode: int | None = None) -> dict[str, Any]:
+    """通用兜底（node 等无稳定汇总格式的栈）：只判退出码，不伪造用例数。
+
+    能读到 TAP 风格的 `# pass N` / `# fail N` 就用它计数；读不到就如实把
+    total 记 0 —— 宁可承认“不知道跑了几个用例”，也不编一个数字进 tdd-report。
+    """
+    passed_count = 0
+    failed_count = 0
+    tap_pass = _TAP_COUNTS["passed"].search(output)
+    tap_fail = _TAP_COUNTS["failed"].search(output)
+    if tap_pass:
+        passed_count = int(tap_pass.group(1))
+    if tap_fail:
+        failed_count = int(tap_fail.group(1))
+
+    failure_items: list[dict[str, str]] = []
+    if returncode not in (0, None):
+        tail = [line.strip() for line in output.strip().splitlines() if line.strip()][-8:]
+        failure_items.append(
+            {
+                "case": "<test>",
+                "error": ("；".join(tail) or f"测试进程退出码 {returncode}")[:500],
+                "action": "查看测试输出定位失败用例后修复",
+            }
+        )
+    return {
+        "passed": bool(returncode == 0),
+        "passed_count": passed_count,
+        "total": passed_count + failed_count,
+        "failure_items": failure_items,
+        "output": output,
+    }
+
+
+#: failure_item 的 case 标签：沿用 python 栈原来的 `<pytest>`，其他栈按工具命名。
+_STACK_LABELS = {"python": "<pytest>", "go": "<go test>", "node": "<npm test>"}
+
+_PARSERS = {
+    "python": parse_pytest_output,
+    "go": parse_go_test_output,
+    "node": parse_generic_output,
+}
+
+
 class Verifier:
-    """子进程跑 pytest；超时/失败都转成 failure_items，不抛异常。"""
+    """按仓库栈跑真实测试；超时/失败/拒执行都转成 failure_items，不抛异常。"""
 
     def __init__(
         self,
         timeout_s: float = 180.0,
         gateway: ExecutionGateway | None = None,
+        runner: TestRunner | None = None,
+        extra_args: Sequence[str] = (),
     ) -> None:
         self.timeout_s = float(timeout_s)
-        self.gateway = gateway or ExecutionGateway(
-            ExecutionPolicy(max_output_chars=200_000)
-        )
+        self.gateway = gateway or ExecutionGateway(ExecutionPolicy(max_output_chars=200_000))
+        # 栈识别与命令生成交给 TestRunner（单一真源），verifier 只负责执行 + 解析。
+        self.runner = runner or TestRunner(self.gateway)
+        # 追加到非 Python 栈命令尾部（默认空）。给受限环境留的口子：
+        # 例如宿主禁止删除临时目录时，`go test -work` 会保留 work dir 而不清理，
+        # 避免「测试已通过、清理失败改写退出码」被误读成测试失败。
+        self.extra_args = list(extra_args)
 
-    def command(self, test_files: Sequence[Path | str]) -> list[str]:
-        # `-o addopts=`：目标仓库可能在 pyproject 里配置了 addopts（例如 demo-repo 的
-        # `-q`），叠加命令行 `-q` 会变成 -qq 并把 “x passed, y failed” 汇总行吞掉，
-        # 导致无法解析通过数；这里显式清空仓库级 addopts，只保留本命令的参数。
-        # `-p no:cacheprovider`：目标仓库可能位于受限/只读环境，关闭 .pytest_cache 创建。
-        # 两者都不改变用例语义。
+    def detect(self, project_dir: Path) -> TestStack:
+        return self.runner.detect(project_dir)
+
+    @staticmethod
+    def _toolchain_missing(stack: TestStack) -> str:
+        """返回缺失的可执行文件名；python 栈用当前解释器，永远“在场”。"""
+        if stack.name == "python" or not stack.test_command:
+            return ""
+        executable = stack.test_command[0]
+        return "" if shutil.which(executable) else executable
+
+    def command(
+        self,
+        test_files: Sequence[Path | str],
+        stack: TestStack | None = None,
+    ) -> list[str]:
+        """按栈给出真实命令。
+
+        python 栈保留两条历史细节（都不改变用例语义）：
+        `-o addopts=`：目标仓库可能在 pyproject 里配了 addopts（例如 demo-repo 的
+        `-q`），叠加命令行 `-q` 会变成 -qq 并吞掉 “x passed, y failed” 汇总行，
+        导致无法解析通过数；`-p no:cacheprovider`：目标仓库可能在受限/只读环境，
+        关闭 .pytest_cache 创建。
+
+        go 栈必须带 `-v`：不带 -v 时没有任何 `--- PASS:` 行，用例数无法解析。
+        """
+        stack = stack or TestStack("python", [], [], [], "default")
+        if stack.name == "go":
+            # 非 Python 栈按整包跑：TDD 产物是包级改动，只跑单个文件会漏掉
+            # 同包其它用例的破坏（Go 也没有“单文件”概念）。
+            # `-v` 必须有：没有 `--- PASS:` 行就一个用例都数不出来。
+            return [*stack.test_command, "-v", *self.extra_args]
+        if stack.name == "node":
+            return [*stack.test_command, *self.extra_args]
         return [
             sys.executable,
             "-m",
@@ -123,8 +290,45 @@ class Verifier:
     def run(self, ctx: AgentContext, test_files: Sequence[Path]) -> dict[str, Any]:
         assert_tool("verifier", "run_pytest")
         project_dir = Path(ctx.project_dir)
+        stack = self.detect(project_dir)
+
+        if stack.name == "unknown":
+            return {
+                "passed": False,
+                "passed_count": 0,
+                "total": 0,
+                "failure_items": [
+                    {
+                        "case": "<detect>",
+                        "error": "无法识别测试栈（无 go.mod / package.json / pyproject 等证据）",
+                        "action": "补齐语言栈清单文件，或显式在 pyproject 声明测试命令",
+                    }
+                ],
+                "output": "",
+                "stack": stack.name,
+            }
+
+        missing = self._toolchain_missing(stack)
+        if missing:
+            # 关键：不能把「工具链没装」混成「测试失败」——那是两件事，
+            # 前者要装环境，后者要改代码。更不允许伪造 passed。
+            return {
+                "passed": False,
+                "passed_count": 0,
+                "total": 0,
+                "failure_items": [
+                    {
+                        "case": f"<toolchain:{missing}>",
+                        "error": f"目标仓库是 {stack.name} 栈（依据 {stack.evidence}），但 {missing} 不在 PATH",
+                        "action": f"安装 {missing} 工具链后重跑；本轮未执行任何测试，不判定为通过",
+                    }
+                ],
+                "output": f"工具链缺失：{missing}",
+                "stack": stack.name,
+            }
+
         rels = [rel_posix(Path(path), project_dir) for path in test_files]
-        if not rels:
+        if stack.name == "python" and not rels:
             return {
                 "passed": False,
                 "passed_count": 0,
@@ -137,16 +341,16 @@ class Verifier:
                     }
                 ],
                 "output": "",
+                "stack": stack.name,
             }
-        from specflow.execution import ExecutionRequest
 
-        command = self.command(rels)
+        command = self.command(rels, stack)
         request = ExecutionRequest(
             command=command,
             cwd=project_dir,
             timeout_s=self.timeout_s,
             env={"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"},
-            description="verifier: pytest",
+            description=f"verifier: {stack.name} tests",
         )
         try:
             proc = self.gateway.run(request)
@@ -157,12 +361,13 @@ class Verifier:
                 "total": 0,
                 "failure_items": [
                     {
-                        "case": "<pytest>",
+                        "case": _STACK_LABELS.get(stack.name, "<test>"),
                         "error": f"执行策略拒绝：{exc}",
                         "action": "修正命令或申请显式授权后重跑",
                     }
                 ],
                 "output": f"策略拒绝：{exc}",
+                "stack": stack.name,
             }
         if proc.returncode == 124:
             return {
@@ -171,22 +376,25 @@ class Verifier:
                 "total": 0,
                 "failure_items": [
                     {
-                        "case": "<pytest>",
+                        "case": _STACK_LABELS.get(stack.name, "<test>"),
                         "error": f"timeout（>{self.timeout_s:.0f}s）",
                         "action": "排查死循环或缩小测试范围后重跑",
                     }
                 ],
-                "output": f"pytest 超时：{self.timeout_s}s",
+                "output": f"{stack.name} 测试超时：{self.timeout_s}s",
+                "stack": stack.name,
             }
         output = proc.output
-        result = parse_pytest_output(output, proc.returncode)
+        parser = _PARSERS.get(stack.name, parse_generic_output)
+        result = parser(output, proc.returncode)
         if not result["passed"] and not result["failure_items"]:
             result["failure_items"].append(
                 {
-                    "case": "<pytest>",
-                    "error": f"pytest 退出码 {proc.returncode}",
-                    "action": "查看 pytest 输出后修复",
+                    "case": _STACK_LABELS.get(stack.name, "<test>"),
+                    "error": f"{stack.name} 测试退出码 {proc.returncode}",
+                    "action": "查看测试输出后修复",
                 }
             )
         result["output"] = output[-4000:]
+        result["stack"] = stack.name
         return result

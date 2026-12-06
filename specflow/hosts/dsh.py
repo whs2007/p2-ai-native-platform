@@ -15,18 +15,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.hosts.base import HostEvent, deny_payload, host_event_from_payload
 from specflow.util import atomic_write_text
 
 __all__ = [
     "HOST",
-    "parse",
-    "hooks_hash",
-    "preseed_trust",
     "fail_closed_payload",
+    "hooks_hash",
+    "parse",
+    "preseed_trust",
 ]
 
 HOST = "dsh"

@@ -7,13 +7,14 @@ status: draft
 owner: <OWNER>
 gate: design
 summary: <一句话摘要：选型结论 + 回滚手段>
-toc: ["1 选型对比", "2 模块改动", "3 接口变更", "4 风险与回滚"]
+toc: ["1 选型对比", "2 模块改动", "3 依赖面", "4 回滚面", "5 接口变更", "6 风险与回滚"]
 hash: <HASH>
 ---
 
 # design.md — <方案标题>
 
 > 模板使用说明：替换 `<...>`；备选方案 ≥2 个，风险 ≥3 条且每条都必须写回滚手段。
+> 依赖面与回滚面是**设计门的必审项**：缺任一面，`gate approve design` 会被阻断。
 > 下方「示例」仅供参考，生成真实产物时删除。
 
 ## 1 选型对比
@@ -32,7 +33,23 @@ hash: <HASH>
 |---|---|---|
 | `<src/.../module.py>` | <新增/修改函数> | <调用方/兼容性> |
 
-## 3 接口变更
+## 3 依赖面
+
+| 依赖 | 类型 | 说明 |
+|---|---|---|
+| `<依赖名>` | internal / third-party / service | <为什么需要，替代方案为何不选> |
+
+示例：
+- 示例：本次仅用标准库 `csv` 与 `datetime`，不新增第三方依赖（internal ×2）。
+
+## 4 回滚面
+
+- 策略：`feature-flag`（可选 `revert-commit` / `version-pin`，不接受 `none`）
+1. <回滚第一步：关闭开关 / revert 哪个提交>
+2. <回滚第二步：数据或配置如何复原>
+- 回滚验证：<回滚后用什么命令确认已恢复，如 pytest -q 全绿>
+
+## 5 接口变更
 
 ```text
 <函数/接口签名>            # 兼容性：<兼容|破坏性变更 + 迁移方式>
@@ -41,7 +58,7 @@ hash: <HASH>
 示例：
 - 示例：`import_plans(path: Path) -> list[Plan]` 为新增接口，无兼容性问题。
 
-## 4 风险与回滚
+## 6 风险与回滚
 
 | 编号 | 风险 | 缓解 | 回滚 |
 |---|---|---|---|
@@ -57,11 +74,22 @@ hash: <HASH>
 ```json
 {
   "options": [
-    {"name": "<方案 A>", "pros": ["<优点>"], "cons": ["<缺点>"]},
-    {"name": "<方案 B>", "pros": ["<优点>"], "cons": ["<缺点>"]}
+    {"name": "<方案 A>", "pros": "<优点>", "cons": "<缺点>"},
+    {"name": "<方案 B>", "pros": "<优点>", "cons": "<缺点>"}
   ],
   "changes": [
     {"path": "<src/.../module.py>", "change": "<改动说明>"}
+  ],
+  "dependencies": [
+    {"name": "<依赖名>", "type": "internal", "note": "<为什么需要>"}
+  ],
+  "rollback": {
+    "strategy": "feature-flag",
+    "steps": ["<回滚第一步>", "<回滚第二步>"],
+    "verify": "<回滚后的验证方式>"
+  },
+  "interfaces": [
+    {"name": "<接口签名>", "detail": "<说明>"}
   ],
   "risks": [
     {"id": "R-01", "desc": "<风险>", "mitigation": "<缓解>", "rollback": "<回滚>"}
