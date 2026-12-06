@@ -67,7 +67,13 @@ def test_gateway_output_truncated(tmp_path: Path) -> None:
     assert len(result.stdout) <= 100
 
 
-def test_container_command_shape(tmp_path: Path) -> None:
+def test_container_command_shape(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 形状测试不该依赖宿主装没装 docker：macos runner 没有docker，
+    # GatewayDenied 直接把测试打红（CI macos 真红过）。which 打桩成
+    # 永远找得到——被测对象是 docker 命令的拼装，不是 docker 本身。
+    monkeypatch.setattr(
+        "specflow.execution.gateway.shutil.which", lambda _: "/usr/bin/docker-fake"
+    )
     gw = ExecutionGateway(
         ExecutionPolicy(
             mode="container",

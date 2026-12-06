@@ -52,6 +52,19 @@ class FileLock:
                 handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _O_BINARY, 0o644)
             except FileExistsError:
                 existing = self._read()
+                if existing is None:
+                    # 锁文件在但读不出内容：持有者可能正夹在「O_EXCL 创建」
+                    # 与「写入 payload」之间，也可能上次进程恰好死在中间。
+                    # 不偷活人的锁——CI ubuntu 真出现过空锁被当过期抢走、
+                    # 两个线程都拿到 ok 的情况。只有文件年龄超过 TTL
+                    # （不可能是正在写入的活锁）才按崩溃孤儿回收留证。
+                    if self._age_seconds() > self.ttl_s:
+                        self._steal()
+                        continue
+                    raise LockBusy(
+                        f"{self.artifact} 写锁存在但内容不可读（持有者可能正在写入）；"
+                        f"如确认无主可用 specflow unlock {Path(self.artifact).stem} --force"
+                    ) from None
                 remaining = self._remaining_seconds(existing)
                 if remaining > 0:
                     raise LockBusy(self._busy_message(existing, remaining)) from None
@@ -139,6 +152,13 @@ class FileLock:
             expire = expire.astimezone()
         remaining = (expire - datetime.now().astimezone()).total_seconds()
         return max(0, int(remaining))
+
+    def _age_seconds(self) -> float:
+        """锁文件的年龄（现在 - mtime）；读不出 mtime 一律按 0（保守 busy）。"""
+        try:
+            return max(0.0, time.time() - self.path.stat().st_mtime)
+        except OSError:
+            return 0.0
 
     def _busy_message(self, info: dict[str, Any] | None, remaining: int) -> str:
         info = info or {}
