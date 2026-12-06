@@ -50,6 +50,11 @@ python -m specflow slo --days 7 --fail-on-miss   # CI 用：未达标即 exit 2
 > 进程内指标只反映**当前进程**。CLI 每次是独立进程，所以「跨历史的率与分位数」一律从
 > `stage-events-*.jsonl` 计算（`specflow/slo.py` 就是这么做的）。
 
+**抓取与告警**（B2 起）：`deploy/` 提供单机 compose（web + Prometheus + Alertmanager +
+演示 webhook 接收器），Prometheus 以 query 参数带 `specflow web --token` 的同一令牌抓取
+`/metrics`，告警规则只引用真实事件指标（`specflow_stage_runs_total`），详见
+[ADR-026](./adr/026-部署形态单机compose与告警通道.md)。
+
 ## 5. SLO 定义与计算
 
 | SLO | 类型 | 目标 | 分母 |
@@ -80,7 +85,10 @@ python -m specflow slo --days 7 --fail-on-miss   # CI 用：未达标即 exit 2
 - 没有分布式追踪（无 W3C `traceparent` 传播），单进程内串联够用；
 - 没有 metrics 持久化：进程退出即丢，跨进程靠事件文件重算；
 - Prometheus 文本格式是手写的，形状由测试锁定，但只覆盖基础类型，不支持 exemplars / native histograms；
-- 高基数风险由 `MAX_SERIES` 兜住（超限的序列被丢弃并计数），不会无限增长。
+- 高基数风险由 `MAX_SERIES` 兜住（超限的序列被丢弃并计数），不会无限增长；
+- 抓取/告警是**演示档**：单机 compose + webhook→JSONL 接收器，不承诺与监控平台
+  （alertmanager 之外的 PagerDuty 等）的现成集成；`docker compose config` 已校验，
+  本机 daemon 不可用时"镜像可起"以结构断言 + schema 校验代替（ADR-026 验证边界）。
 
 ## 8. 相关
 

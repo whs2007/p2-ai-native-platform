@@ -1,0 +1,51 @@
+# specflow 单机多容器部署（演示档，ADR-026）：不做 K8s，只验证"镜像可起 + 告警链路真通"。
+#
+# 用法：
+#   docker compose up -d --build
+#   open http://localhost:8030/?token=specflow-demo-token     # Web 控制台
+#   open http://localhost:9090                                # Prometheus（看 targets/alerts）
+#   open http://localhost:9093                                # Alertmanager
+#   tail -f deploy/data/alerts.jsonl                          # 告警落地文件
+#
+# 正式部署必改：web 与 deploy/prometheus.yml 两处的演示令牌 specflow-demo-token。
+services:
+  web:
+    build: .
+    command: ["web", "--host", "0.0.0.0", "--allow-remote", "--token", "${SPECFLOW_WEB_TOKEN:-specflow-demo-token}"]
+    volumes:
+      # 目标仓库挂进来：specflow 的产物/事件/审计都落在该仓库的 .spec/ 下
+      - ./fixtures/demo-repo:/workspace
+    ports:
+      - "8030:8030"
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.7.2
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/specflow/alerts.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      - web
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./deploy/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    ports:
+      - "9093:9093"
+    depends_on:
+      - alert-receiver
+    restart: unless-stopped
+
+  alert-receiver:
+    image: python:3.13-slim
+    command: ["python", "/deploy/alert-receiver.py", "--port", "8041", "--data", "/deploy/data"]
+    volumes:
+      - ./deploy/alert-receiver.py:/deploy/alert-receiver.py:ro
+      - ./deploy/data:/deploy/data
+    ports:
+      - "8041:8041"
+    restart: unless-stopped

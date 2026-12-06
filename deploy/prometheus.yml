@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  # 告警统一经 Alertmanager 分发（本仓演示档：webhook → alert-receiver）
+  alerting:
+    alertmanagers:
+      - static_configs:
+          - targets: ["alertmanager:9093"]
+
+rule_files:
+  - /etc/specflow/alerts.yml
+
+scrape_configs:
+  # specflow Web 控制台的 /metrics 受访问令牌保护（审计 P1-16），抓取以 query
+  # 参数带同一令牌。演示档令牌固定为 specflow-demo-token——与 docker-compose.yml
+  # 里 web 服务的 --token 必须同步修改；正式部署请改掉这个默认值。
+  - job_name: specflow
+    metrics_path: /metrics
+    params:
+      token:
+        - specflow-demo-token
+    static_configs:
+      - targets: ["web:8030"]

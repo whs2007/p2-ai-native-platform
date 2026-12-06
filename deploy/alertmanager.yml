@@ -1,0 +1,16 @@
+route:
+  # 所有告警走同一条演示通道；severity 只用于打标签
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: demo-webhook
+
+receivers:
+  - name: demo-webhook
+    webhook_configs:
+      # alert-receiver：零依赖演示接收器（deploy/alert-receiver.py），
+      # 收到告警后落 JSONL（volume 挂载 ./deploy/data）并打印到 stdout。
+      # 真实通道（企业微信/飞书/Slack webhook）换这里的 url 即可。
+      - url: http://alert-receiver:8041/alert
+        send_resolved: true

@@ -18,7 +18,7 @@ AI 写代码不缺能力，缺的是**过程约束**：上下文每次会话重�
 - **可选生产级属性**：`SPECFLOW_ENTERPRISE=1` 叠加 RBAC、防篡改审计链、弹性平台调用、CI 作业状态机。
 - **可嵌入**：`specflow` 作为 CLI 装进任意目标仓库，Hooks 由宿主（如 Claude Code）注册。
 - **可度量、可演练**：零依赖指标内核（Prometheus 文本出口）+ SLO/错误预算 + 性能基线退化门禁 + 灾备演练脚本，见 [17 可观测性](./docs/17-可观测性与SLO.md)、[16 灾备演练](./docs/16-灾备与恢复演练.md)。
-- **决策可追溯**：[25 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」，另有手动触发的可选真实联调档。
+- **决策可追溯**：[26 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」，另有手动触发的可选真实联调档。
 
 > 本项目为个人原理复现与演示实现，不含任何公司内部资产；平台后端均为本地等价实现，未接入真实企业内网。代码与文档仅用于学习、演示与技术交流。
 
@@ -112,7 +112,23 @@ python -m specflow web --project .demo/visit-import --open   # http://127.0.0.1:
 
 图形界面展示 9 阶段流水线与门控状态、产物列表 + Markdown 阅读、Trace 事件、TDD Agent 逐轮事件、校验问题、门控一键批准/打回/修订、阶段命令执行（SSE 实时日志）；顶部可切换到内嵌终端模式（`status --json`、`doctor`、`run`、`gate approve`、`restore` 等）。默认只绑定 `127.0.0.1`，命令不经过 shell 且有白名单，产物读取有路径穿越防护。设计说明见 [docs/10-Web控制台](./docs/10-Web控制台.md)。
 
-### 3.5 HTTP 平台适配层（本地 stub 验证契约）
+### 3.5 容器部署与告警通道（单机 compose 演示档）
+
+```bash
+docker compose up -d --build
+#   Web 控制台   http://localhost:8030/?token=specflow-demo-token
+#   Prometheus   http://localhost:9090   （targets 里 specflow/web 应为 UP）
+#   Alertmanager http://localhost:9093
+#   告警落地     deploy/data/alerts.jsonl
+```
+
+四个服务：`specflow web`（本仓库镜像）→ Prometheus 抓取 `/metrics`（带 `--token` 固定令牌，
+不开放匿名读）→ Alertmanager 分发 → 演示 webhook 接收器落 JSONL。告警规则三条：
+阶段失败 / 门控等待人工 / 主链路停摆（24h `absent`）。**演示令牌必须替换**；K8s 与高可用
+不在范围内。设计说明见 [ADR-026](./docs/adr/026-部署形态单机compose与告警通道.md)，
+可观测性全貌见 [docs/17](./docs/17-可观测性与SLO.md)。
+
+### 3.6 HTTP 平台适配层（本地 stub 验证契约）
 
 ```bash
 # 终端 A：启动本地 stub（返回 mock_data 预置数据）
@@ -133,7 +149,7 @@ python scripts/platform_conformance.py --base-url http://127.0.0.1:8765 --token 
 
 `SPECFLOW_PLATFORM_PREFLIGHT=1` 可在构造平台时做只读预检，对端不合契约直接 fail-fast；`doctor` 本身永远不发网络请求。
 
-### 3.6 真实开源组件（`PLATFORM_MODE=oss`）
+### 3.7 真实开源组件（`PLATFORM_MODE=oss`）
 
 ```bash
 # 凭证只从环境变量注入，详见 .env.example 与 docs/18 §5
@@ -246,7 +262,7 @@ p2-ai-native-platform/
 | 16 | [灾备与恢复演练](./docs/16-灾备与恢复演练.md) | 三类故障注入、RTO/RPO 口径、恢复手册、演练脚本用法与边界 |
 | 17 | [可观测性与 SLO](./docs/17-可观测性与SLO.md) | 指标清单、trace/结构化日志、SLO 与错误预算、与 doctor 的分工 |
 | 18 | [平台契约与接入指南](./docs/18-平台契约与接入指南.md) | 12 端点表、黑盒符合性验证、真实开源组件接入、不宣称项 |
-| ADR | [架构决策记录](./docs/adr/README.md) | 25 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、平台集成为什么不伪装企业接入…… |
+| ADR | [架构决策记录](./docs/adr/README.md) | 26 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、平台集成为什么不伪装企业接入…… |
 
 ## 8. 已知限制
 

@@ -69,7 +69,7 @@ jobs:
         run: |
           set -o pipefail
           python -m pytest -o addopts= -q \
-            --cov=specflow --cov-report=term-missing --cov-fail-under=70 \
+            --cov=specflow --cov-report=term-missing --cov-fail-under=75 \
             2>&1 | tee .pytest-ci.log
       - name: 失败尾部转注解（匿名可读）
         # 仓库未配置任何 token，Actions 日志 API 匿名拿不到；check-run 注解

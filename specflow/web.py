@@ -792,8 +792,9 @@ def serve(
     port: int = 8030,
     open_browser: bool = False,
     allow_remote: bool = False,
+    token: str | None = None,
 ) -> None:
-    server = make_server(settings, host, port, allow_remote=allow_remote)
+    server = make_server(settings, host, port, allow_remote=allow_remote, token=token)
     token = str(getattr(server, "access_token", "") or "")
     url = f"http://{host}:{server.server_address[1]}/"
     login_url = f"{url}?token={quote(token)}" if token else url

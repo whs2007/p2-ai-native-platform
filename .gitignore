@@ -73,3 +73,9 @@ docs/learn/
 *_profile_*/
 /tmp*
 .tmp-seeds/
+
+# Alertmanager 演示接收器的运行时落盘
+deploy/data/
+
+# specflow 自身运行时组织状态（非项目本体）
+.specflow-org/

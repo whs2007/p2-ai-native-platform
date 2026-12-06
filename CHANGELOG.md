@@ -77,6 +77,23 @@
 - 取舍见 [ADR-025](./docs/adr/025-平台真实化OCR适配器与OIDC设备流.md)。不做：内置 OCR 引擎
   （违背零依赖）、refresh token 持久化、OCR 版面分析。
 
+### B2 · 工程化：覆盖率门槛 + 告警通道 + 容器镜像
+
+- **覆盖率门槛抬至 75**：CI `--cov-fail-under=75`（实测基线 78%），跌破即红（矩阵 #41 收口）。
+- **部署形态**（矩阵 #44，[ADR-026](./docs/adr/026-部署形态单机compose与告警通道.md)）：
+  - `Dockerfile`（python:3.13-slim，零运行时依赖不变）+ `docker-compose.yml` 单机四服务：
+    web / prometheus / alertmanager / alert-receiver，一条命令 `docker compose up -d --build`。
+  - `specflow web` 新增 `--token` 固定令牌（默认仍随机），供 Prometheus 抓取 `/metrics`；
+    不开匿名读——指标暴露阶段名与运行节奏。
+  - 本机 Docker daemon 不可用，"镜像可起"以三层证据代替：compose config schema 校验、
+    部署件结构断言单测、告警接收器真实进程冒烟（webhook→JSONL 落盘）。
+- **告警通道**（矩阵 #42）：`deploy/prometheus.yml`（带令牌抓取）+ `deploy/alerts.yml`
+  （三条规则：阶段失败 / 门控等待人工 / 主链路停摆 24h absent）+ `deploy/alertmanager.yml`
+  → `deploy/alert-receiver.py`（零依赖演示 webhook 接收器，落 `deploy/data/alerts.jsonl`）；
+  真实通道（企微/飞书/Slack）换 alertmanager url 即可。
+- 取舍见 [ADR-026](./docs/adr/026-部署形态单机compose与告警通道.md)。不做：K8s/高可用、
+  Push gateway / remote-write、告警去重之外的任何业务处理。
+
 ### 已知边界
 
 - **mock 档不能生成 Go 代码**：mock LLM 是查表，只能产出登记过的 Python 产物。Go 仓库进 S5 时，

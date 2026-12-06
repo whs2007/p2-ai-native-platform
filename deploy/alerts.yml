@@ -1,0 +1,36 @@
+# specflow 告警规则（演示档）。口径与 specflow/observability.py 导出的事件指标一致：
+#   specflow_stage_runs_total{stage,result}  —— 阶段执行次数（跨进程事件流聚合）
+#   specflow_stage_duration_seconds_sum/count —— 阶段耗时
+groups:
+  - name: specflow-slo
+    rules:
+      # 最近 15 分钟出现阶段失败（verify 不通过、GateBlocked 等）
+      - alert: SpecflowStageFailed
+        expr: sum(rate(specflow_stage_runs_total{result="failed"}[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "specflow 阶段失败"
+          description: "最近 15 分钟有阶段执行失败；请查看 Web 控制台运行页与 `.spec/logs/specflow.jsonl`。"
+
+      # 最近 15 分钟出现 needs_human（门控把任务打回人工）
+      - alert: SpecflowGateNeedsHuman
+        expr: sum(rate(specflow_stage_runs_total{result="needs_human"}[15m])) > 0
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "specflow 门控等待人工"
+          description: "有门控事项超过 10 分钟无人处理，任务链已停在该阶段。"
+
+      # 主链路停摆：24 小时没有任何阶段执行（但历史上跑过）。用 absent 表达式，
+      # 避免空仓库首次部署就误报。
+      - alert: SpecflowPipelineStalled
+        expr: absent(sum by (stage) (rate(specflow_stage_runs_total[1h])))
+        for: 24h
+        labels:
+          severity: warning
+        annotations:
+          summary: "specflow 主链路停摆"
+          description: "过去 24 小时没有任何阶段执行事件；确认是正常空闲还是 runner/宿主挂了。"

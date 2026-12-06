@@ -128,6 +128,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="允许绑定非 127.0.0.1 地址（控制台已强制访问令牌，仍不建议公网暴露）",
     )
+    p_web.add_argument(
+        "--token",
+        default=None,
+        help="固定访问令牌（默认随机生成）。仅限本机/内网监控抓取等场景：Prometheus 需带同一令牌才能读 /metrics",
+    )
     p_web.set_defaults(func=cmd_web)
 
     p_auth = sub.add_parser("auth", help="本地身份令牌（SSO 统一身份的等价实现）")
@@ -749,6 +754,7 @@ def cmd_web(args: argparse.Namespace, settings: Settings) -> int:
         port=args.port,
         open_browser=args.open,
         allow_remote=getattr(args, "allow_remote", False),
+        token=getattr(args, "token", None),
     )
     return 0
 
