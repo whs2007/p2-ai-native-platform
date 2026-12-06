@@ -76,7 +76,11 @@ def _pid_alive(pid: int) -> bool:
             import ctypes
 
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-            kernel32 = ctypes.windll.kernel32
+            # getattr 而不是直接点属性：ctypes.windll 在 typeshed 里是 Windows
+            # 专属符号，Linux/macOS 的 mypy 视角会报 attr-defined（os.name 的
+            # 运行时分支 mypy 不裁剪）。noqa B009：getattr 在这里是给 mypy 的，
+            # 不是给运行时的。
+            kernel32 = getattr(ctypes, "windll").kernel32  # noqa: B009
             handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
             if not handle:
                 return False

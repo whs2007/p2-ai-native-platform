@@ -142,6 +142,23 @@ def build_parser() -> argparse.ArgumentParser:
         "--show-token", action="store_true", help="在终端明文回显令牌（默认只写文件，避免进入 shell history）"
     )
     p_issue.set_defaults(func=cmd_auth_issue)
+    p_oidc = auth_sub.add_parser(
+        "oidc-login",
+        help="OIDC 设备流登录（RFC 8628）：公开 IdP 拿真身份后映射为本地令牌",
+    )
+    p_oidc.add_argument(
+        "--issuer",
+        default=os.environ.get("SPECFLOW_OIDC_ISSUER", ""),
+        help="IdP issuer（预设 'github' 或 https://...）",
+    )
+    p_oidc.add_argument(
+        "--client-id", default=os.environ.get("SPECFLOW_OIDC_CLIENT_ID", ""), help="OAuth client_id"
+    )
+    p_oidc.add_argument(
+        "--scope", default="openid profile email", help="授权范围（默认 openid profile email）"
+    )
+    p_oidc.add_argument("--ttl", type=int, default=86400, help="本地令牌有效期秒数（默认 86400）")
+    p_oidc.set_defaults(func=cmd_auth_oidc_login)
 
     p_org = sub.add_parser("org", help="组织级工程知识库（跨项目规则复用）")
     p_org.add_argument("--json", action="store_true", help="输出 JSON")
@@ -245,6 +262,60 @@ def cmd_auth_issue(args: argparse.Namespace, settings: Settings) -> int:
             detail={"jti": claims.get("jti", ""), "kid": str(kid or ""), "ttl": args.ttl},
         )
         print(f"  jti：{claims.get('jti', '—')} ｜ kid：{kid}")
+    return 0
+
+
+def cmd_auth_oidc_login(args: argparse.Namespace, settings: Settings) -> int:
+    """OIDC 设备流登录：公开 IdP 拿可验身份 → 映射 claims → 签发本地令牌。
+
+    角色**只发默认 [developer]**（fail-closed，与 A2-3 一致）：OIDC 不自动带审批权，
+    需要 gate-approver 时用 `auth issue --role` 显式本地授予。
+    """
+    from specflow import auth
+    from specflow.enterprise.runtime import maybe_runtime
+    from specflow.oidc import device_login
+    from specflow.util import atomic_write_text
+
+    result = device_login(issuer=args.issuer, client_id=args.client_id, scope=args.scope)
+    if result.status == "unsupported":
+        print(f"[specflow] OIDC 设备流不可用：{result.detail}")
+        return 3
+    if result.status == "failed":
+        print(f"[specflow] OIDC 登录失败（{result.provider or '未知 IdP'}）：{result.detail}")
+        return 4
+    claims = result.claims
+    runtime = maybe_runtime(settings)
+    secret_file = settings.spec_dir / "platform" / "identity.key"
+    if runtime is not None:
+        runtime.bootstrap_secret()
+        kid, secret = runtime.registry.active()
+        claims["jti"] = runtime.registry.new_jti()
+        claims["kid"] = str(kid)
+    else:
+        kid = None
+        secret = (
+            str(settings.org_secret).encode("utf-8")
+            if settings.org_secret
+            else auth.load_or_create_secret(secret_file)
+        )
+    token = auth.issue_token(claims, secret, ttl_s=max(1, int(args.ttl)), kid=kid)
+    path = auth.identity_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps({"token": token, **claims}, ensure_ascii=False, indent=2))
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    print(f"[specflow] OIDC 登录成功（{result.provider}）：{claims['name']} <{claims['email']}>")
+    print(f"  身份：{claims['user_id']} ｜ 角色：{', '.join(claims['roles'])}（审批权须本地显式授予）")
+    print(f"  令牌文件：{path}（有效期 {args.ttl}s）")
+    if runtime is not None:
+        runtime.audit.emit(
+            action="identity.oidc_login",
+            actor=claims["name"],
+            roles=claims["roles"],
+            detail={"idp": result.provider, "user_id": claims["user_id"], "jti": claims.get("jti", "")},
+        )
     return 0
 
 

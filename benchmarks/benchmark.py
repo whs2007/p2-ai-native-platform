@@ -294,6 +294,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 " 如需在该平台启用门禁，请在其上执行 --save 生成同平台基线。"
             )
             return 0
+        # 跨 OS 之外，跨机器同样不可比：p50 是绝对耗时，托管机与本机的
+        # CPU / 磁盘 / Python 小版本都不同，硬比只会制造假阳性（CI 的 perf
+        # job 真红过一轮：基线是本机 Win11 + Py3.14，runner 是 Server 2022
+        # + Py3.13，p50 差异远超阈值）。platform.platform() 包含 OS 版本等
+        # 机器细节，不一致即视为另一台机器，SKIP——门禁只在同机有意义。
+        base_platform = str(baseline.get("platform") or "")
+        current_platform = platform.platform()
+        if base_platform and base_platform != current_platform:
+            print(
+                f"[SKIP] 基线来自 {base_platform}，当前为 {current_platform}；"
+                "跨机器的绝对耗时不可比，不做退化判定。"
+                " 如需在当前机器启用门禁，请在其上执行 --save 生成同机基线。"
+            )
+            return 0
         problems = compare(results, baseline, args.threshold)
         if problems:
             print("\n[FAIL] 性能退化：", file=sys.stderr)

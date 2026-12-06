@@ -71,4 +71,5 @@ Temp/
 docs/learn/
 *.pma
 *_profile_*/
-/tmp*/
+/tmp*
+.tmp-seeds/

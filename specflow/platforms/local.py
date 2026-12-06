@@ -35,6 +35,7 @@ from specflow import auth
 from specflow.artifacts.lock import FileLock
 from specflow.config import Settings
 from specflow.errors import PlatformError, UsageError
+from specflow.platforms.ocr import run_ocr
 from specflow.util import atomic_write_text, ensure_http_url, now_iso, rel_posix
 
 __all__ = ["LocalPlatform"]
@@ -240,7 +241,11 @@ class LocalPlatform:
         return data if isinstance(data, dict) else {}
 
     def _images(self, path: Path, text: str) -> list[dict[str, Any]]:
-        """解析真实图片引用，OCR 文本来自同名 sidecar（可插拔外部 OCR 的导入口）。"""
+        """解析真实图片引用：sidecar 优先，缺 sidecar 时调外部 OCR（可插拔，见 ocr.py）。
+
+        外部 OCR 结果会回写 sidecar 缓存（尽力而为，失败不影响返回），
+        保证同一文档第二次解析离线可复跑。
+        """
         root = self.docs_dir.resolve()
         images: list[dict[str, Any]] = []
         for match in _IMAGE_REF_RE.finditer(text):
@@ -249,9 +254,22 @@ class LocalPlatform:
             if not image_path.is_relative_to(root):
                 continue
             sidecar = image_path.with_suffix(image_path.suffix + ".ocr.txt")
+            provider = "none"
             ocr_text = ""
             if sidecar.is_file():
                 ocr_text = sidecar.read_text(encoding="utf-8", errors="replace").strip()
+                provider = "sidecar" if ocr_text else "none"
+            if not ocr_text and image_path.is_file():
+                result = run_ocr(image_path)
+                if result.status == "ok":
+                    ocr_text = result.text
+                    provider = result.provider
+                    try:  # 缓存回写：尽力而为
+                        sidecar.write_text(result.text + "\n", encoding="utf-8")
+                    except OSError:
+                        pass
+                elif result.status == "failed":
+                    provider = f"{result.provider}({result.status})"
             images.append(
                 {
                     "name": ref,
@@ -259,6 +277,7 @@ class LocalPlatform:
                     "exists": image_path.is_file(),
                     "text": ocr_text,
                     "ocr_available": bool(ocr_text),
+                    "provider": provider,
                 }
             )
         return images
@@ -327,13 +346,20 @@ class LocalPlatform:
         path = self.docs_dir / str(entry["path"])
         text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
         images = self._images(path, text)
+        providers = {str(image.get("provider")) for image in images}
+        if any(p not in {"none", "sidecar"} and "(" not in p for p in providers):
+            overall = next(p for p in sorted(providers) if p not in {"none", "sidecar"} and "(" not in p)
+        elif "sidecar" in providers:
+            overall = "sidecar-ocr"
+        else:
+            overall = "none"
         return {
             "doc_id": entry.get("doc_id"),
             "images": images,
             "text": "\n".join(str(image["text"]) for image in images if image.get("text")),
             "count": len(images),
             "ocr_available": any(image.get("ocr_available") for image in images),
-            "provider": "sidecar-ocr",
+            "provider": overall,
         }
 
     def docs_download(self, doc_id: str) -> dict[str, Any]:

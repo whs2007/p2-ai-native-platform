@@ -62,11 +62,27 @@
 - 未做：任务级并行（git worktree 隔离）仍为串行；worktree + 状态锁 + 合并冲突在 Windows/受限环境下
   不确定性过高，硬做只会得到一个"有时绿有时红"的并行器。
 
+### B1 · 平台真实化：OCR adapter 与 OIDC 设备流
+
+- **可插拔 OCR**（`specflow/platforms/ocr.py` + `docs_ocr`）：sidecar 优先 → `SPECFLOW_OCR_CMD`
+  （JSON 数组模板，`{image}` 占位符）→ PATH 里的 tesseract/paddleocr → 都没有则 `unsupported`
+  （`provider=none`+原因），**不伪造文本**。外部 OCR 子进程统一走 ExecutionGateway——策略 deny
+  就是 failed，OCR 不是治理旁路；成功结果回写 sidecar 缓存，同一文档第二次解析离线可复跑。
+  每张图片带 `provider` 字段，不把 sidecar 谎报成机器识别。
+- **OIDC 设备授权流**（`specflow/oidc.py` + `auth oidc-login`）：RFC 8628 三步（设备码 → 轮询
+  pending/slow_down/expired → userinfo），`github` 内置预设 + 标准 issuer discovery；拿到真实
+  IdP 身份后映射 claims 签发本地 HMAC 令牌，RBAC/审计链零改动。**角色只发默认 [developer]**，
+  审批权必须本地显式授予（与 A2-3 fail-closed 一致）；缺配置/IdP 不可达/过期分别给
+  unsupported(退出 3)/failed(退出 4)，不落令牌、不伪造身份。
+- 取舍见 [ADR-025](./docs/adr/025-平台真实化OCR适配器与OIDC设备流.md)。不做：内置 OCR 引擎
+  （违背零依赖）、refresh token 持久化、OCR 版面分析。
+
 ### 已知边界
 
 - **mock 档不能生成 Go 代码**：mock LLM 是查表，只能产出登记过的 Python 产物。Go 仓库进 S5 时，
   *测试执行*环节真实可用（已实测），*代码生成*环节需要 live 模型 —— 两者分开陈述。
-- 容器档隔离效果、真 CI 多环境、真实 OIDC 登录仍属 B 阶段范围。
+- 容器档隔离效果、真 CI 多环境仍属 B 阶段范围；真实 OIDC 登录已实现（`auth oidc-login`），
+  但本机演示仍需用户自备 IdP client_id。
 
 ## [3.3.0] - 2026-11-09
 

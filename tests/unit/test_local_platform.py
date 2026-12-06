@@ -57,7 +57,9 @@ def test_docs_are_real_files(tmp_path: Path) -> None:
     assert platform.docs_get("DOC-2041")["claimed_by"] == "lin.xu"
     assert platform.docs_claim("DOC-2041", "other")["claimed"] is False
     assert platform.docs_download("DOC-2041")["bytes"] > 0
-    assert platform.docs_ocr("DOC-2041")["provider"] == "sidecar-ocr"
+    ocr = platform.docs_ocr("DOC-2041")
+    assert ocr["count"] == 0  # fixture 无图片引用
+    assert ocr["provider"] == "none"  # 无图片/无 OCR 时诚实报 none，不再无条件谎报 sidecar-ocr
 
 
 def test_feature_contract_persists_across_instances(tmp_path: Path) -> None:
