@@ -126,6 +126,17 @@ class StageRunner:
         self.indexer = indexer
         self.llm = llm
         self.platform = platform
+        from specflow.execution import ExecutionGateway, ExecutionPolicy
+
+        self.execution_gateway = ExecutionGateway(
+            ExecutionPolicy(
+                mode=settings.execution_mode,
+                allow_confirm=settings.execution_allow_confirm,
+                container_image=settings.execution_container_image,
+                memory_limit=settings.execution_memory_limit,
+                cpu_limit=settings.execution_cpu_limit,
+            )
+        )
         self.state = self.state_store.load()
         self._trace_path: Path | None = None
 
@@ -1306,20 +1317,21 @@ class StageRunner:
         )
 
     def _run_unit_tests(self) -> dict[str, str]:
+        from specflow.execution import ExecutionRequest, GatewayDenied
+
+        request = ExecutionRequest(
+            command=[sys.executable, "-m", "pytest", "-q"],
+            cwd=self.settings.project_dir,
+            timeout_s=300,
+            description="pipeline: unit tests",
+        )
         try:
-            proc = subprocess.run(
-                [sys.executable, "-m", "pytest", "-q"],
-                cwd=str(self.settings.project_dir),
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                capture_output=True,
-                timeout=300,
-            )
-        except subprocess.TimeoutExpired:
+            proc = self.execution_gateway.run(request)
+        except GatewayDenied as exc:
+            return {"status": "failed", "detail": f"执行策略拒绝：{exc}"}
+        if proc.returncode == 124:
             return {"status": "failed", "detail": "pytest 超时（>300s）"}
-        output = (proc.stdout or "") + (proc.stderr or "")
-        tail = output.strip().splitlines()[-1] if output.strip() else ""
+        tail = proc.last_line
         status = "passed" if proc.returncode == 0 else "failed"
         return {"status": status, "detail": f"{tail}（rc={proc.returncode}）"}
 

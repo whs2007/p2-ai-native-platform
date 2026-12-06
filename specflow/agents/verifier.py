@@ -17,6 +17,7 @@ from typing import Any
 
 from specflow.agents.base import AgentContext
 from specflow.agents.roles import assert_tool
+from specflow.execution import ExecutionGateway, ExecutionPolicy, GatewayDenied
 from specflow.util import rel_posix
 
 __all__ = ["Verifier", "parse_pytest_output"]
@@ -91,8 +92,15 @@ def parse_pytest_output(output: str, returncode: int | None = None) -> dict[str,
 class Verifier:
     """子进程跑 pytest；超时/失败都转成 failure_items，不抛异常。"""
 
-    def __init__(self, timeout_s: float = 180.0) -> None:
+    def __init__(
+        self,
+        timeout_s: float = 180.0,
+        gateway: ExecutionGateway | None = None,
+    ) -> None:
         self.timeout_s = float(timeout_s)
+        self.gateway = gateway or ExecutionGateway(
+            ExecutionPolicy(max_output_chars=200_000)
+        )
 
     def command(self, test_files: Sequence[Path | str]) -> list[str]:
         # `-o addopts=`：目标仓库可能在 pyproject 里配置了 addopts（例如 demo-repo 的
@@ -130,22 +138,33 @@ class Verifier:
                 ],
                 "output": "",
             }
+        from specflow.execution import ExecutionRequest
+
         command = self.command(rels)
-        env = os.environ.copy()
-        env.setdefault("PYTHONIOENCODING", "utf-8")
-        env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+        request = ExecutionRequest(
+            command=command,
+            cwd=project_dir,
+            timeout_s=self.timeout_s,
+            env={"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"},
+            description="verifier: pytest",
+        )
         try:
-            proc = subprocess.run(
-                command,
-                cwd=str(project_dir),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=self.timeout_s,
-                env=env,
-            )
-        except subprocess.TimeoutExpired:
+            proc = self.gateway.run(request)
+        except GatewayDenied as exc:
+            return {
+                "passed": False,
+                "passed_count": 0,
+                "total": 0,
+                "failure_items": [
+                    {
+                        "case": "<pytest>",
+                        "error": f"执行策略拒绝：{exc}",
+                        "action": "修正命令或申请显式授权后重跑",
+                    }
+                ],
+                "output": f"策略拒绝：{exc}",
+            }
+        if proc.returncode == 124:
             return {
                 "passed": False,
                 "passed_count": 0,
@@ -159,9 +178,7 @@ class Verifier:
                 ],
                 "output": f"pytest 超时：{self.timeout_s}s",
             }
-        stdout = proc.stdout or ""
-        stderr = proc.stderr or ""
-        output = stdout if not stderr.strip() else f"{stdout}\n{stderr}"
+        output = proc.output
         result = parse_pytest_output(output, proc.returncode)
         if not result["passed"] and not result["failure_items"]:
             result["failure_items"].append(

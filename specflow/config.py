@@ -133,6 +133,12 @@ class Settings:
     oss_staging_secret: str = ""
     oss_poll_attempts: int = 3
     oss_poll_interval_s: float = 1.0
+    # 执行网关档位：local（默认，零依赖）| container（Docker 只读挂载 + 禁网）
+    execution_mode: str = "local"
+    execution_allow_confirm: bool = False
+    execution_container_image: str = "python:3.11-slim"
+    execution_memory_limit: str = "1g"
+    execution_cpu_limit: float = 1.0
 
     # ------------------------------------------------------------------ #
     # 派生路径
@@ -318,6 +324,11 @@ class Settings:
             oss_staging_secret=str(pick("SPECFLOW_OSS_STAGING_SECRET", "") or "").strip(),
             oss_poll_attempts=_as_int(pick("SPECFLOW_OSS_POLL_ATTEMPTS", 3), 3),
             oss_poll_interval_s=_as_float(pick("SPECFLOW_OSS_POLL_INTERVAL_S", 1.0), 1.0),
+            execution_mode=str(pick("SPECFLOW_EXECUTION_MODE", "local")).strip().lower(),
+            execution_allow_confirm=_bool_env(pick, "SPECFLOW_EXECUTION_ALLOW_CONFIRM", False),
+            execution_container_image=str(pick("SPECFLOW_EXECUTION_IMAGE", "python:3.11-slim")),
+            execution_memory_limit=str(pick("SPECFLOW_EXECUTION_MEMORY", "1g")),
+            execution_cpu_limit=_as_float(pick("SPECFLOW_EXECUTION_CPU", 1.0), 1.0),
         )
 
     def with_overrides(self, **kw: Any) -> Settings:

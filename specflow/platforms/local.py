@@ -107,6 +107,17 @@ class LocalPlatform:
 
     def __init__(self, settings: Settings, *, runtime: Any | None = None) -> None:
         self.settings = settings
+        from specflow.execution import ExecutionGateway, ExecutionPolicy
+
+        self.execution_gateway = ExecutionGateway(
+            ExecutionPolicy(
+                mode=settings.execution_mode,
+                allow_confirm=settings.execution_allow_confirm,
+                container_image=settings.execution_container_image,
+                memory_limit=settings.execution_memory_limit,
+                cpu_limit=settings.execution_cpu_limit,
+            )
+        )
         # 主路径由 get_platform() 注入企业运行时，平台层不再在导入期依赖企业层（架构解耦）。
         self._runtime_obj = runtime
         self.fixture = _normalise_fixture(settings.platform_fixture)
@@ -473,23 +484,23 @@ class LocalPlatform:
         return errors
 
     def _run_pytest(self) -> dict[str, Any]:
+        from specflow.execution import ExecutionRequest, GatewayDenied
+
         command = [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", "-p", "no:cacheprovider"]
+        request = ExecutionRequest(
+            command=command,
+            cwd=self.settings.project_dir,
+            timeout_s=180,
+            description="local platform: pytest",
+        )
         try:
-            proc = subprocess.run(
-                command,
-                cwd=str(self.settings.project_dir),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=180,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return {"status": "failed", "detail": f"pytest 无法执行：{exc}", "output": ""}
-        output = ((proc.stdout or "") + (proc.stderr or "")).strip()[-1200:]
+            proc = self.execution_gateway.run(request)
+        except GatewayDenied as exc:
+            return {"status": "failed", "detail": f"执行策略拒绝：{exc}", "output": ""}
+        output = proc.output.strip()[-1200:]
         return {
             "status": "passed" if proc.returncode == 0 else "failed",
-            "detail": output.splitlines()[-1] if output else f"退出码 {proc.returncode}",
+            "detail": proc.last_line if output else f"退出码 {proc.returncode}",
             "output": output,
         }
 
