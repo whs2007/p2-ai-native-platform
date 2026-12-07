@@ -34,6 +34,13 @@ class StepFailed(RuntimeError):
 def build_env(mode: str, owner: str, platform: str = "mock", enterprise: bool = False) -> dict[str, str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    # S5 的 TDD 回流会在演示仓库里跑 `python -m pytest`：PATH 解释器没装 pytest
+    # 时整轮必败且误判 needs_human（报错只说「超过最大回流轮次」，很难定位）。
+    # 仓库内有 .venv 就把 site-packages 注入子进程，与 `pip install -e ".[dev]"`
+    # 的开发环境保持同一套依赖。
+    venv_sp = ROOT / ".venv" / "Lib" / "site-packages"
+    if venv_sp.is_dir():
+        env["PYTHONPATH"] = env["PYTHONPATH"] + os.pathsep + str(venv_sp)
     env["LLM_MODE"] = mode
     env["PLATFORM_MODE"] = platform
     env["SPECFLOW_OWNER"] = owner

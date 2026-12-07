@@ -74,6 +74,7 @@ docs/learn/
 *_profile_*/
 /tmp*
 .tmp-seeds/
+.tmp-offline/
 
 # Alertmanager 演示接收器的运行时落盘
 deploy/data/

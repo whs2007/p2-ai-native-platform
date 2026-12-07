@@ -5,6 +5,23 @@
 
 ## [Unreleased]
 
+（下一版待记）
+
+## [3.4.1] - 2026-12-07
+
+### 新增
+
+- **断网验证流程化（G7 收口）** `scripts/verify_offline.py`：
+  此前「离线可跑」只有进程内 socket 打桩（e2e 主路径）+「演示前手工断网」两条腿。
+  新脚本把网络守卫（拒绝非本机 `create_connection`/`getaddrinfo` 并记账）经
+  `sitecustomize` 注入 demo 全流程的**每个子进程**——全流程跑完且零外部网络尝试
+  才 PASS，本机回环放行以兼容 `--platform local`。一条命令：
+  `python scripts/verify_offline.py`。守卫语义有单测（外联拒绝并记账、回环放行）。
+- **demo.py 子进程依赖自检**：S5 的 TDD 回流在演示仓库里跑 `python -m pytest`，
+  PATH 解释器没装 pytest 时整轮必败且误判 `needs_human`（报错只说「超过最大回流
+  轮次」，极难定位）。`demo.py` / `verify_offline.py` 检测到仓库内 `.venv` 即把
+  site-packages 注入子进程 `PYTHONPATH`，与 `pip install -e ".[dev]"` 环境对齐。
+
 ### 修复
 
 - **Windows 断连被误记成 error 进审计** `web.Handler._sse`：
