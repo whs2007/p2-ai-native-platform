@@ -594,3 +594,84 @@ def test_runtime_snapshot_shape(tmp_path: Path) -> None:
     assert data["audit"]["ok"] is True and data["audit"]["count"] == 1
     assert data["tokens"]["key_count"] >= 1
     assert "jobs" in data and "circuits" in data
+
+
+# ---------------------------------------------------------------------- #
+# 企业档 CLI 入口：bind_request（cli.main 每条命令都先过它）
+# ---------------------------------------------------------------------- #
+def test_bind_request_is_noop_without_enterprise(tmp_path: Path) -> None:
+    """默认档位零变化：不建 runtime、不碰审计、不写任何文件。"""
+    from specflow.enterprise.runtime import bind_request
+
+    settings = settings_at(tmp_path)
+    assert getattr(settings, "enterprise", False) is False
+    assert bind_request(settings) is None
+    assert not (settings.spec_dir / "audit").exists()
+
+
+def test_bind_request_binds_correlation_audit_and_identity(tmp_path: Path) -> None:
+    """企业档入口必须把 correlation / 审计 / 身份三件事都挂上。"""
+    from specflow.enterprise.context import correlation_id, current_identity
+    from specflow.enterprise.runtime import bind_request
+
+    settings = settings_at(tmp_path, SPECFLOW_ENTERPRISE="1")
+    runtime = bind_request(settings, explicit="alice")
+    try:
+        assert runtime is not None
+        assert correlation_id(), "入口应建立 correlation id"
+        identity = current_identity()
+        assert identity is not None
+        assert getattr(identity, "subject", "") == "alice", identity
+    finally:
+        from specflow.enterprise.context import bind_audit, bind_correlation, bind_identity
+
+        bind_identity(None)
+        bind_correlation("")
+        bind_audit(None)
+
+
+def test_bind_request_survives_whoami_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """platform.whoami 抛异常时降级为默认身份，不能让每条 CLI 命令都崩。"""
+    from specflow.enterprise.runtime import bind_request
+
+    settings = settings_at(tmp_path, SPECFLOW_ENTERPRISE="1")
+
+    def boom(_settings: object):
+        raise PlatformError("whoami 不可用")
+
+    monkeypatch.setattr("specflow.platforms.get_platform", boom)
+    runtime = bind_request(settings)
+    try:
+        assert runtime is not None  # 降级但不崩
+    finally:
+        from specflow.enterprise.context import bind_audit, bind_correlation, bind_identity
+
+        bind_identity(None)
+        bind_correlation("")
+        bind_audit(None)
+
+
+def test_bind_request_skips_whoami_when_identity_already_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """已显式绑定身份时不该再问 platform.whoami——那是多一次网络往返。"""
+    from specflow.enterprise.context import bind_audit, bind_correlation, bind_identity
+    from specflow.enterprise.rbac import Identity
+    from specflow.enterprise.runtime import bind_request
+
+    settings = settings_at(tmp_path, SPECFLOW_ENTERPRISE="1")
+    bind_identity(Identity(subject="bob", roles=("engineer",), jti="", source="cli"))
+    calls: list[int] = []
+
+    def spy(_settings: object):
+        calls.append(1)
+        raise PlatformError("不应被调用")
+
+    monkeypatch.setattr("specflow.platforms.get_platform", spy)
+    try:
+        assert bind_request(settings) is not None
+        assert calls == []
+    finally:
+        bind_identity(None)
+        bind_correlation("")
+        bind_audit(None)
