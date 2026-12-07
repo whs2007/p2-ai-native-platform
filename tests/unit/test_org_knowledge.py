@@ -117,6 +117,33 @@ def test_export_bundle_digest_covers_the_written_bytes(tmp_path) -> None:
     assert info["sha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest()[:16]
 
 
+def test_summary_derives_counts_from_source_even_when_index_is_corrupt(tmp_path) -> None:
+    """index.json 是派生缓存：损坏时不能让「规则 0 条」冒充真实状态。"""
+    store = OrgStore(tmp_path / "org", enabled=True)
+    store.publish(
+        project="repo-a",
+        requirement="REQ-1",
+        rules=[{"id": "R-01", "text": "必须写回归测试"}, {"id": "R-02", "text": "不得引入新依赖"}],
+    )
+    store.retract("R-02", reason="规则过时", by="lin.xu")
+
+    store.index_path.write_text("{这不是 JSON", encoding="utf-8")
+    data = store.summary()
+    # 2 条发布 + 1 条撤回记录：有效规则 1 条，版本（总行数）3
+    assert data["rule_count"] == 1
+    assert data["retracted_count"] == 1
+    assert data["version"] == 3
+    assert data["projects"] == ["repo-a"]
+    assert data["index_corrupt"] is True
+
+    # index 陈旧但合法：计数仍以 JSONL 为准，元数据保留
+    store.index_path.write_text('{"rule_count": 0, "updated_at": "2026-01-01T00:00:00Z"}', encoding="utf-8")
+    stale = store.summary()
+    assert stale["rule_count"] == 1
+    assert stale["updated_at"] == "2026-01-01T00:00:00Z"
+    assert "index_corrupt" not in stale
+
+
 def test_corrupt_jsonl_lines_are_counted_not_silently_swallowed(tmp_path) -> None:
     """损坏行不能拖垮读取，但必须在 summary 里留痕——「少了一条」与「本来就没有」是两件事。"""
     store = OrgStore(tmp_path / "org", enabled=True)

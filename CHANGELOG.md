@@ -28,6 +28,11 @@
   非法 JSON / 非 JSON 对象的行直接 `continue`，审计场景下「库里少了一条」
   与「本来就没有」无法区分。读取仍容错不中断，但日志留痕
   （文件名 + 行号），并在 `summary()` 新增 `corrupt_lines` 计数让调用方可见。
+- **`org status` 信任派生缓存，损坏时报告假状态** `OrgStore.summary`：
+  计数直接读 `index.json`，该文件损坏或陈旧时会显示「规则 0 条」而
+  `rules.jsonl` 里明明有规则，无声兜底让零值冒充真实状态。改为计数一律从
+  JSONL 源文件推导（index 只是缓存），损坏的 index 单独以 `index_corrupt`
+  标记；`rule_count` 口径同时对齐 `rules()`（有效规则数，不含撤回记录）。
 - **浏览器断开 SSE 后阶段命令仍在后台跑完** `web.run_stage_events`：
   `finally` 只关 stdout，子进程没有任何人收，会继续跑完并占着仓库锁与产物目录，
   而控制台已经显示「已断开」。改为只在**没读完** stdout 时 `kill` + `wait`，

@@ -426,25 +426,43 @@ class OrgStore:
         ]
 
     def summary(self) -> dict[str, Any]:
+        """计数一律从 JSONL 源文件推导——index.json 只是派生缓存。
+
+        此前直接信任 index：它损坏或陈旧时，`org status` 会报告
+        「规则 0 条」而 rules.jsonl 里明明有规则。损坏的 index 单独标记，
+        不再让零值冒充真实状态。
+        """
+        rules = self._read_lines(self.rules_path)
+        conflicts = self._read_lines(self.conflicts_path)
+        revoked = {str(item.get("id")) for item in rules if item.get("status") == "retracted"}
+        active = [
+            item for item in rules if item.get("status") == "verified" and str(item.get("id")) not in revoked
+        ]
         data: dict[str, Any] = {
-            "version": 0,
-            "rule_count": 0,
-            "conflict_count": 0,
-            "retracted_count": 0,
+            # version：JSONL 总行数，单调递增的派生代数（与 publish/retract 原行为一致）
+            "version": len(rules),
+            # rule_count：有效规则数，与 rules() 对齐——原 index 在 retract 后
+            # 记的是含撤回记录的原始行数，语义混着两个口径
+            "rule_count": len(active),
+            "conflict_count": len(conflicts),
+            "retracted_count": len(revoked),
             "schema_version": 2,
-            "projects": [],
+            "projects": sorted(
+                {str(item.get("source_project") or "") for item in rules if item.get("source_project")}
+            ),
             "root": str(self.root),
         }
         if self.index_path.is_file():
             try:
                 loaded = json.loads(self.index_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    data.update(loaded)
             except (OSError, ValueError):
-                pass
-        data.setdefault("schema_version", 2)
-        data.setdefault("retracted_count", 0)
-        data["root"] = str(self.root)
+                loaded = None
+                data["index_corrupt"] = True
+            if isinstance(loaded, dict):
+                if loaded.get("updated_at"):
+                    data["updated_at"] = loaded["updated_at"]
+                if loaded.get("schema_version"):
+                    data["schema_version"] = loaded["schema_version"]
         data["corrupt_lines"] = self._corrupt_report()
         return data
 
