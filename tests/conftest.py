@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -55,6 +56,24 @@ def _install_mkdir_patch() -> None:
 _install_mkdir_patch()
 
 
+# ---------------------------------------------------------------------- #
+# 宿主临时目录兜底
+# 有些环境里 `tempfile.gettempdir()` 整个不可用：候选目录全写不进去，
+# `_get_default_tempdir` 在每个候选里建探测文件都被拒。后果不是「某个用例红」，
+# 而是新起的 pytest 进程在**捕获层**就抛
+# `FileNotFoundError: No usable temporary directory`，连一条用例都跑不到；
+# 子进程（hooks 里再起 python）同样中招。
+# 这里把 tempfile 的默认目录钉在工作区内（`.pytest-tmp/_tmp`，已被忽略）：
+# 绝对路径 + 已存在的目录，探测不再依赖宿主 %TEMP%。仅影响测试进程。
+# ---------------------------------------------------------------------- #
+_SCRATCH = PLATFORM_ROOT / ".pytest-tmp" / "_tmp"
+try:
+    _SCRATCH.mkdir(parents=True, exist_ok=True)
+    tempfile.tempdir = str(_SCRATCH)
+except OSError:  # pragma: no cover - 连工作区都不可写时交回宿主
+    _SCRATCH = Path(tempfile.gettempdir())  # type: ignore[assignment]
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """并行开发时多个 pytest 进程共用 %TEMP% 会互相清理 basetemp（WinError 5）。
 
@@ -93,6 +112,10 @@ def make_settings(repo: Path, **overrides: Any):
 def hook_env(repo: Path, extra: Mapping[str, Any] | None = None) -> dict[str, str]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(PLATFORM_ROOT) + os.pathsep + env.get("PYTHONPATH", "")
+    # 子进程也要有可用的临时目录：宿主 %TEMP% 不可写时，hook 里新起的解释器
+    # 会在 tempfile 探测阶段就崩（与本进程同样的坑，见上方 _SCRATCH）。
+    for key in ("TMPDIR", "TEMP", "TMP"):
+        env[key] = str(_SCRATCH)
     env.update(
         {
             "SPECFLOW_PROJECT_DIR": str(repo),
