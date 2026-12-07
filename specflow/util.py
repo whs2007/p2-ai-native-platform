@@ -189,6 +189,26 @@ def rel_posix(path: Path, base: Path) -> str:
 
 
 # ---------------------------------------------------------------------- #
+# 测试文件识别（跨语言）
+# ---------------------------------------------------------------------- #
+#: 各语言栈「测试文件」的命名惯例。C-02/C-03 的判定必须与语言无关：
+#: 只认 pytest 的 test_*.py，会让 Go/Node 仓库里合规的 *_test.go 被当成
+#: 实现文件拦下——S5 在非 Python 栈上根本走不动（真踩过）。
+_TEST_FILE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^test_.*\.py$"),  # pytest
+    re.compile(r"^.*_test\.py$"),  # pytest 同时收集的另一种命名
+    re.compile(r"^.*_test\.go$"),  # go test
+    re.compile(r"^.*\.(?:test|spec)\.(?:js|jsx|ts|tsx|mjs|cjs)$"),  # jest / vitest / mocha
+)
+
+
+def is_test_file(path: str | Path) -> bool:
+    """按文件名判断是否为测试文件（不依赖仓库栈探测，纯命名惯例）。"""
+    name = str(path).replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].lower()
+    return any(pattern.match(name) for pattern in _TEST_FILE_PATTERNS)
+
+
+# ---------------------------------------------------------------------- #
 # 网络入口守卫
 # ---------------------------------------------------------------------- #
 _ALLOWED_URL_SCHEMES = frozenset({"http", "https"})

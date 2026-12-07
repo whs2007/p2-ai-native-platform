@@ -21,6 +21,7 @@ from specflow.agents.base import (
     AgentResult,
     BaseAgent,
     ensure_scope,
+    stack_scenario,
 )
 from specflow.agents.roles import assert_tool
 from specflow.errors import GateBlocked
@@ -53,7 +54,7 @@ class Executor(BaseAgent):
     # ------------------------------------------------------------------ #
     def apply(self, ctx: AgentContext) -> AgentResult:
         assert_tool("executor", "llm")
-        result = self.invoke(ctx, scenario="tdd-impl", round=ctx.round)
+        result = self.invoke(ctx, scenario=stack_scenario(self.scenario, ctx.project_dir), round=ctx.round)
         files = result.data.get("files")
         if not isinstance(files, list) or not files:
             raise GateBlocked("Executor 未产出任何实现文件")

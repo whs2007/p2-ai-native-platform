@@ -552,6 +552,118 @@ _TDD_IMPL_R2: dict[str, Any] = {
 }
 
 # ---------------------------------------------------------------------- #
+# S5 / Go 栈数据集（fixtures/go-s5）：round=1 布局串写错 → 失败回流 → round=2 修复
+#
+# 为什么单独一套：mock 是查表，一张表只能演一种语言。Python 数据集写的是
+# test_*.py + importer.py，落到 Go 仓库既会被写入范围规则拦下，也跑不了 go test。
+# agents 按栈给场景加后缀（tdd-tests → tdd-tests-go），这里登记对应数据。
+# ---------------------------------------------------------------------- #
+_GO_TEST_PLAN_DATE = '''\
+package visitplan
+
+import (
+	"testing"
+	"time"
+)
+
+func TestParsePlanDateOK(t *testing.T) {
+	got, err := ParsePlanDate("2026-11-01")
+	if err != nil {
+		t.Fatalf("ParsePlanDate 合法日期报错: %v", err)
+	}
+	want := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Fatalf("ParsePlanDate = %v, want %v", got, want)
+	}
+}
+
+func TestParsePlanDateRejectsEmpty(t *testing.T) {
+	if _, err := ParsePlanDate("   "); err == nil {
+		t.Fatal("ParsePlanDate 对空白字符串应返回错误")
+	}
+}
+
+func TestParsePlanDateRejectsBadFormat(t *testing.T) {
+	if _, err := ParsePlanDate("2026/11/01"); err == nil {
+		t.Fatal("ParsePlanDate 对非 ISO 格式应返回错误")
+	}
+}
+'''
+
+_GO_IMPL_BUGGY = '''\
+package visitplan
+
+import "time"
+
+// ParsePlanDate 把 YYYY-MM-DD 解析成 time.Time。
+// round=1 首轮实现：布局串写成了斜杠格式，合法 ISO 输入反而被拒。
+func ParsePlanDate(raw string) (time.Time, error) {
+	return time.Parse("2006/01/02", raw)
+}
+'''
+
+_GO_IMPL_FIXED = '''\
+package visitplan
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// ParsePlanDate 把 YYYY-MM-DD 解析成 time.Time。
+// round=2 修复：布局串改回 ISO，空白输入显式报错而不是交给 time.Parse。
+func ParsePlanDate(raw string) (time.Time, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return time.Time{}, errors.New("plan_date 为空")
+	}
+	parsed, err := time.Parse("2006-01-02", value)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("plan_date 不是合法 ISO 日期 %q: %w", value, err)
+	}
+	return parsed, nil
+}
+'''
+
+_TDD_PLAN_GO: dict[str, Any] = {
+    "steps": [
+        {
+            "n": 1,
+            "goal": "先写 plan_test.go：合法日期、空白字符串、斜杠格式三类用例",
+            "files": ["plan_test.go"],
+            "verify": "go test ./... 首轮应看到 TestParsePlanDateOK 失败",
+        },
+        {
+            "n": 2,
+            "goal": "新增 plan_date.go 实现 ParsePlanDate，只处理合法 ISO 日期",
+            "files": ["plan_date.go"],
+            "verify": "go test ./... 合法日期用例转绿",
+        },
+        {
+            "n": 3,
+            "goal": "根据失败项补齐空白/非法格式的错误分支",
+            "files": ["plan_date.go"],
+            "verify": "go test ./... 三条用例全绿，退出码 0",
+        },
+    ]
+}
+
+_TDD_TESTS_GO: dict[str, Any] = {
+    "files": [{"path": "plan_test.go", "content": _GO_TEST_PLAN_DATE}],
+    "cases": 3,
+}
+
+_TDD_IMPL_GO_R1: dict[str, Any] = {
+    "files": [{"path": "plan_date.go", "content": _GO_IMPL_BUGGY}],
+}
+
+_TDD_IMPL_GO_R2: dict[str, Any] = {
+    "files": [{"path": "plan_date.go", "content": _GO_IMPL_FIXED}],
+}
+
+# ---------------------------------------------------------------------- #
 # 总表：key 为 "default" 或轮次整数（int 键仅用于需要多轮区分的 scenario）
 # ---------------------------------------------------------------------- #
 RESPONSES: dict[str, dict[Any, dict[str, Any]]] = {
@@ -564,6 +676,10 @@ RESPONSES: dict[str, dict[Any, dict[str, Any]]] = {
     "tdd-plan": {"default": _TDD_PLAN_R2, 1: _TDD_PLAN_R1, 2: _TDD_PLAN_R2},
     "tdd-tests": {"default": _TDD_TESTS_R2, 1: _TDD_TESTS_R1, 2: _TDD_TESTS_R2},
     "tdd-impl": {"default": _TDD_IMPL_R2, 1: _TDD_IMPL_R1, 2: _TDD_IMPL_R2},
+    # Go 栈：计划/测试固定，实现 round=1 故意失败、round=2 修复
+    "tdd-plan-go": {"default": _TDD_PLAN_GO},
+    "tdd-tests-go": {"default": _TDD_TESTS_GO},
+    "tdd-impl-go": {"default": _TDD_IMPL_GO_R2, 1: _TDD_IMPL_GO_R1, 2: _TDD_IMPL_GO_R2},
 }
 
 __all__ = [

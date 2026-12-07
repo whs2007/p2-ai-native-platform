@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from specflow.hosts import normalize_tool
-from specflow.util import rel_posix
+from specflow.util import is_test_file, rel_posix
 
 ALLOW = "allow"
 CONFIRM = "confirm"
@@ -293,7 +293,6 @@ _COMMAND_TOOLS = {
     "terminal_send",
     "run_command",
 }
-_TEST_FILE_RE = re.compile(r"^test_.*\.py$")
 _COMMAND_KEYS = ("command", "cmd", "script", "text")
 _PATH_KEYS = ("file_path", "path", "filepath", "target_file", "notebook_path")
 
@@ -584,20 +583,19 @@ def check_write(path: Path | str, context: Mapping[str, Any] | None = None) -> R
                 )
 
     # C-02 测试角色写实现
-    if role == "test_writer":
-        looks_like_impl = rel.startswith("src/") or (
-            lower_name.endswith(".py") and not lower_name.startswith("test_")
+    # 测试/实现边界按语言惯例判定（util.is_test_file）：只认 test_*.py 会把
+    # Go 的 *_test.go、Node 的 *.test.ts 当实现文件拦下，非 Python 栈的 S5 走不动。
+    if role == "test_writer" and not is_test_file(lower_name):
+        return RuleHit(
+            "C-02",
+            DENY,
+            f"拒绝写入 {rel}：test_writer 角色只能写测试文件，不得写实现代码。",
+            "实现代码由 executor 在实现阶段写入；"
+            "test_writer 请只写测试文件（test_*.py / *_test.go / *.test.js|ts / *.spec.*）。",
         )
-        if looks_like_impl:
-            return RuleHit(
-                "C-02",
-                DENY,
-                f"拒绝写入 {rel}：test_writer 角色只能写测试文件，不得写实现代码。",
-                "实现代码由 executor 在实现阶段写入；test_writer 请只写 tests/ 下的 test_*.py。",
-            )
 
     # C-03 Executor 改既有测试
-    if role in {"executor", "impl", "implementer"} and _TEST_FILE_RE.match(lower_name):
+    if role in {"executor", "impl", "implementer"} and is_test_file(lower_name):
         return RuleHit(
             "C-03",
             DENY,

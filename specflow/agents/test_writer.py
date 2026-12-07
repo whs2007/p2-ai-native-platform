@@ -11,6 +11,7 @@ from specflow.agents.base import (
     AgentResult,
     BaseAgent,
     ensure_scope,
+    stack_scenario,
 )
 from specflow.agents.roles import assert_tool
 from specflow.errors import GateBlocked
@@ -47,7 +48,7 @@ class TestWriter(BaseAgent):
     # ------------------------------------------------------------------ #
     def write(self, ctx: AgentContext) -> AgentResult:
         assert_tool("test_writer", "llm")
-        result = self.invoke(ctx)
+        result = self.invoke(ctx, scenario=stack_scenario(self.scenario, ctx.project_dir))
         self._validate(result.data)
         return result
 

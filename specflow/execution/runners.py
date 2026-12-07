@@ -56,7 +56,8 @@ class TestRunner:
     # ------------------------------------------------------------------ #
     # 栈识别
     # ------------------------------------------------------------------ #
-    def detect(self, root: Path) -> TestStack:
+    @staticmethod
+    def detect(root: Path) -> TestStack:
         root = Path(root)
         if (root / "go.mod").is_file():
             return TestStack(
@@ -169,3 +170,11 @@ class TestRunner:
             "returncode": outcome.returncode,
             "container": outcome.container,
         }
+
+
+def detect_stack(root: Path) -> TestStack:
+    """只读的栈识别入口：供 agents 等「只需要知道是什么栈」的场景复用。
+
+    与 `TestRunner.detect` 共用同一份判定，避免两处规则漂移。
+    """
+    return TestRunner.detect(Path(root))

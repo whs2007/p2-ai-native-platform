@@ -11,6 +11,7 @@ from specflow.agents.base import (
     AgentResult,
     BaseAgent,
     normalize_rel_path,
+    stack_scenario,
     task_file_set,
 )
 from specflow.agents.roles import assert_tool
@@ -57,7 +58,7 @@ class Planner(BaseAgent):
                 f"任务 {task_id} 没有声明文件范围 files[]，拒绝生成计划",
                 howto="在 tasks.md 中补齐该任务的 files[]（至少 1 个文件）。",
             )
-        result = self.invoke(ctx)
+        result = self.invoke(ctx, scenario=stack_scenario(self.scenario, ctx.project_dir))
         steps = self._validate_steps(result.data.get("steps"), declared, task_id, ctx.project_dir)
         return AgentResult(
             data={"steps": steps},

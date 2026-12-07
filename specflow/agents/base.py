@@ -15,6 +15,7 @@ from typing import Any
 
 from specflow.errors import GateBlocked, LLMError, UsageError
 from specflow.llm.base import LLMClient
+from specflow.util import is_test_file
 
 __all__ = [
     "AgentContext",
@@ -26,6 +27,7 @@ __all__ = [
     "check_scope",
     "ensure_scope",
     "normalize_rel_path",
+    "stack_scenario",
     "task_file_set",
 ]
 
@@ -122,7 +124,6 @@ def _local_scope_decision(rel: str, task: Mapping[str, Any], role: str) -> Scope
     """C-01 / C-02 / C-03 的本地兜底实现（hooks/rules.py 不可用或被跳过时）。"""
     allowed = task_file_set(task)
     task_id = str(task.get("id") or "?")
-    name = rel.rsplit("/", 1)[-1]
     if rel not in allowed:
         return ScopeDecision(
             "deny",
@@ -130,12 +131,19 @@ def _local_scope_decision(rel: str, task: Mapping[str, Any], role: str) -> Scope
             f"写入越界：{rel} 不在任务 {task_id} 的 files[] 内",
             rel,
         )
+    # 测试/实现边界按**语言惯例**判定，不按 Python 专有命名：Go 的 plan_test.go
+    # 与 Node 的 x.test.ts 都是测试文件。只认 test_*.py 会让非 Python 栈的 S5
+    # 在 C-02 就被拦下（真踩过），而 executor 又能反过来改掉 *_test.go。
     if role == "test_writer":
-        if rel.startswith("src/") or (name.endswith(".py") and not name.startswith("test_")):
-            return ScopeDecision("deny", "C-02", f"test_writer 不得写实现文件：{rel}", rel)
-        if not (name.endswith(".py") and name.startswith("test_")):
-            return ScopeDecision("deny", "C-02", f"test_writer 只能写测试文件（test_*.py）：{rel}", rel)
-    if role == "executor" and name.endswith(".py") and name.startswith("test_"):
+        if is_test_file(rel):
+            return ScopeDecision("allow", "C-00", "", rel)
+        return ScopeDecision(
+            "deny",
+            "C-02",
+            f"test_writer 只能写测试文件（test_*.py / *_test.go / *.test.*）：{rel}",
+            rel,
+        )
+    if role == "executor" and is_test_file(rel):
         return ScopeDecision("deny", "C-03", f"executor 不得改写既有测试：{rel}", rel)
     return ScopeDecision("allow", "C-00", "", rel)
 
@@ -201,6 +209,27 @@ def ensure_scope(path: str | Path, *, ctx: AgentContext, role: str) -> str:
             howto="把写入范围限制在 tasks.md 当前任务的 files[] 内后重试。",
         )
     return decision.rel
+
+
+def stack_scenario(base: str, project_dir: Path) -> str:
+    """按仓库测试栈给 mock 场景加后缀：`tdd-tests` → `tdd-tests-go`。
+
+    为什么需要：mock 数据集是查表的，一张表只能演一种语言。Python 数据集
+    （test_*.py + import_plans）落到 Go 仓库里既写不进去（C-02）也跑不过；
+    按栈选数据集，mock 模式才能真实演示非 Python 栈的 S5。
+
+    scenario 只被 mock 客户端用于查表，live 客户端完全不读它——因此对真实
+    模型的行为零影响。Python/unknown 栈保持原名（现有数据集即 Python 演示）。
+    """
+    try:
+        from specflow.execution.runners import detect_stack  # 延迟 import：避免模块级耦合
+
+        name = detect_stack(Path(project_dir)).name
+    except Exception:  # 探测失败不阻断主流程，退回原场景
+        return base
+    if name in {"go", "node"}:
+        return f"{base}-{name}"
+    return base
 
 
 # ---------------------------------------------------------------------- #

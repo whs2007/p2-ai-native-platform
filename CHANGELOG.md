@@ -113,6 +113,22 @@
 - 验证：11 项 B3 单测（含 1000 文件画像不截断）全过；路线图 P0→A1→A2→A3→B1→B2→B3
   全部完成，估算总分达 91.25 目标线。
 
+### A2 补口 · S5 多栈写入范围契约（Go fixture 走完 S5）
+
+A2 当时把「Go fixture 走完 S5」标成「执行层达成 / 生成层待 live 模型」，复核后发现真正的
+卡点不是模型，而是写入范围规则只认 Python：`plan_test.go` 在 C-02 就被判为实现文件拦下，
+而 executor 的 C-03 又只拦 `test_*.py`，测试先行的约束在非 Python 栈上是空的。
+
+- **跨语言测试文件识别**：`util.is_test_file()` 统一 `test_*.py` / `*_test.py` / `*_test.go` /
+  `*.test.{js,jsx,ts,tsx,mjs,cjs}` / `*.spec.*`；agents 兜底与 `hooks/rules.check_write`
+  收敛到同一判定（[ADR-028](./docs/adr/028-S5多栈写入范围契约.md)）。
+- **mock 数据集按栈分表**：`stack_scenario()` 给 `tdd-plan/tdd-tests/tdd-impl` 加 `-go` 后缀，
+  新增 `fixtures/go-s5` 与三张 Go 场景表；scenario 只被 mock 查表使用，live 客户端不读，
+  对真实模型零影响。
+- **可复现证据**：`tests/e2e/test_go_s5.py` 真跑 `go test`，两轮收敛（首轮布局串写错 →
+  2 条失败回流 → 第二轮 3/3 全绿），并断言失败项用例名来自 `--- FAIL:` 原始输出；
+  规则侧另有跨语言边界用例（Go/Node 命名各一条），无 go 工具链的机器 skip，不写假通过。
+
 ### 已知边界
 
 - **mock 档不能生成 Go 代码**：mock LLM 是查表，只能产出登记过的 Python 产物。Go 仓库进 S5 时，
