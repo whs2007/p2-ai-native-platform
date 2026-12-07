@@ -27,6 +27,7 @@ pytest-cache-files-*/
 build/
 dist/
 .coverage
+.coverage.*
 htmlcov/
 
 # ===== 临时 / 工具产物 =====

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import stat
 import time
 from pathlib import Path
@@ -114,7 +113,10 @@ def test_p0_4_whole_chain_deletion_is_detected(tmp_path: Path) -> None:
     for index in range(3):
         log.emit(action=f"probe.{index}")
     assert log.verify()["status"] == "intact"
-    shutil.rmtree(root)  # 锚点在 root 之外，得以幸存
+    # 用「整目录搬走」模拟整体删除：verify 的判据是「链文件与 head 都不在原路径」，
+    # 重命名与删除在这一点上等价，但不依赖目录删除权限——受限沙箱里 rmdir 会被
+    # 直接拒绝（WinError 5），那样红的是环境而不是代码。锚点在 root 之外，得以幸存。
+    root.rename(tmp_path / "audit.gone")
     report = AuditLog(root).verify()
     assert report["ok"] is False
     assert report["status"] == "missing"

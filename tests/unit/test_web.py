@@ -14,11 +14,13 @@ from specflow.web import (
     build_cli_argv,
     build_run_argv,
     build_state_payload,
+    list_trace_files,
     make_server,
     read_agent_events,
     read_artifact,
     read_trace,
     run_cli_events,
+    run_stage_events,
 )
 
 
@@ -288,3 +290,95 @@ def test_gate_action_is_written_to_audit_chain(tmp_path):
     actions = [event.get("action") for event in chain.iter_events()]
     assert "web.gate" in actions
     assert chain.verify()["ok"] is True
+
+
+# --------------------------------------------------------------------------- #
+# 覆盖率补口（2026-12-07）：安全边界与成功路径此前无测
+# --------------------------------------------------------------------------- #
+def test_run_argv_preserves_quoted_argument_with_spaces(tmp_path):
+    """引号内的空格参数不能被拼平。
+
+    原先用 `" ".join(words)` 重新拼成一个字符串，`/prd-input "docs/a b.md"`
+    传给子进程后只剩一个元素，`specflow run` 再 split 一次就断成两段路径。
+    """
+    settings = make_settings(tmp_path)
+    argv = build_run_argv(settings, '/prd-input "docs/prd/visit import.md"')
+    assert argv[-2:] == ["/prd-input", "docs/prd/visit import.md"]
+
+    assert build_run_argv(settings, "/project-init")[-1] == "/project-init"
+    multi = build_run_argv(settings, "/prd-input docs/a.md --task T1")
+    assert multi[-4:] == ["/prd-input", "docs/a.md", "--task", "T1"]
+
+
+def test_terminal_help_aliases(tmp_path):
+    settings = make_settings(tmp_path)
+    assert build_cli_argv(settings, "help")[-2:] == ["specflow", "--help"]
+    assert build_cli_argv(settings, "?")[-2:] == ["specflow", "--help"]
+
+
+def test_trace_listing_and_reading(tmp_path):
+    settings = make_settings(tmp_path)
+    assert list_trace_files(settings) == []  # 目录不存在时是空列表，不是异常
+
+    traces = Path(settings.traces_dir)
+    traces.mkdir(parents=True, exist_ok=True)
+    (traces / "a.jsonl").write_text('{"seq": 1}\n\n{"seq": 2}\nnot-json\n', encoding="utf-8")
+    (traces / "b.jsonl").write_text('{"seq": 3}\n', encoding="utf-8")
+
+    items = list_trace_files(settings)
+    assert {item["name"] for item in items} == {"a.jsonl", "b.jsonl"}
+    assert all(item["size"] > 0 for item in items)
+
+    payload = read_trace(settings, "a.jsonl")
+    assert payload["name"] == "a.jsonl"
+    assert payload["events"][0] == {"seq": 1}
+    assert payload["events"][-1] == {"raw": "not-json"}  # 坏行留原文而不是炸掉
+    assert len(payload["events"]) == 3  # 空行跳过
+
+    assert len(read_trace(settings, "a.jsonl", limit=2)["events"]) == 2
+
+    with pytest.raises(FileNotFoundError):
+        read_trace(settings, "missing.jsonl")
+    with pytest.raises(ValueError):
+        read_trace(settings, "sub/a.jsonl")
+
+
+def test_artifact_read_success(tmp_path):
+    from specflow.artifacts.store import ArtifactStore
+
+    settings = make_settings(tmp_path)
+    body = "# 技术方案 — demo\n\n## 1 选型对比\n\n用标准库 csv。\n\n## 2 模块改动\n\n改 importer。\n"
+    ArtifactStore(settings).save("design.md", body, stage="S3", owner="tester")
+
+    payload = read_artifact(settings, "design.md")
+    assert payload["name"] == "design.md"
+    assert payload["meta"]["stage"] == "S3"
+    assert "选型对比" in payload["body"]
+    assert payload["hash"]
+
+    with pytest.raises(FileNotFoundError):
+        read_artifact(settings, "nope.md")
+
+
+def test_run_stage_events_reports_unknown_command(tmp_path):
+    settings = make_settings(tmp_path)
+    events = list(run_stage_events(settings, "/rm -rf /"))
+    assert events and events[0]["type"] == "error"
+    assert "未知阶段命令" in events[0]["message"]
+
+
+def test_state_payload_survives_broken_stage_table(tmp_path, monkeypatch):
+    """阶段表加载失败时降级为空骨架，而不是让控制台整体 500。"""
+    import specflow.engine.stages as stages_mod
+    from specflow.errors import SpecflowError
+
+    settings = make_settings(tmp_path)
+
+    def boom(*_args, **_kwargs):
+        raise SpecflowError("SKILL.md 缺失")
+
+    monkeypatch.setattr(stages_mod, "load_stages", boom)
+    payload = build_state_payload(settings)
+    assert payload["initialized"] is False
+    assert payload["stages"] == []
+    assert payload["commands"] == []

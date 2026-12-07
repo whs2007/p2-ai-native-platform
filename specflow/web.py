@@ -289,7 +289,9 @@ def build_run_argv(settings: Settings, command_line: str) -> list[str]:
     if first not in stages:
         raise ValueError(f"未知阶段命令：{first}（可用：{'、'.join(stages)}）")
     words[0] = first
-    return [sys.executable, "-m", "specflow", "run", " ".join(words)]
+    # 逐个透传 argv 元素，不用 " ".join(words)：那样会把引号内的空格参数
+    # 拼平（`/prd-input "docs/a b.md"` 会被下游 split 成两段路径）。
+    return [sys.executable, "-m", "specflow", "run", *words]
 
 
 def run_stage_events(settings: Settings, command_line: str) -> Iterator[dict[str, Any]]:
@@ -342,6 +344,7 @@ _ALLOWED_CLI = {
     "-h",
     "--help",
     "help",
+    "?",
 }
 
 
