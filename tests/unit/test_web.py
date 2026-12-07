@@ -382,3 +382,87 @@ def test_state_payload_survives_broken_stage_table(tmp_path, monkeypatch):
     assert payload["initialized"] is False
     assert payload["stages"] == []
     assert payload["commands"] == []
+
+
+def test_run_cli_events_streams_real_command(tmp_path):
+    """终端模式真起一次子进程：start → log* → done。
+
+    这是控制台「跑命令并流式回显」的骨架，此前只有白名单拒绝的 error 分支有测。
+    """
+    settings = make_settings(tmp_path)
+    events = list(run_cli_events(settings, "--version"))
+    assert events[0]["type"] == "start"
+    assert events[0]["cwd"] == str(settings.project_dir)
+    assert events[-1]["type"] == "done"
+    assert events[-1]["code"] == 0
+    assert any(item["type"] == "log" and item["line"].strip() for item in events[1:-1])
+
+
+def test_run_cli_events_passes_through_exit_code(tmp_path):
+    """子进程退出码原样透传：未初始化的 status 会报缺失产物并返回 2。
+
+    控制台靠这个码判断成败，兜成 0 就等于「红了也显示绿」。
+    """
+    settings = make_settings(tmp_path)
+    events = list(run_cli_events(settings, "status"))
+    assert events[-1]["type"] == "done"
+    assert events[-1]["code"] == 2
+    assert any(item["type"] == "log" and "缺失" in item["line"] for item in events[1:-1])
+
+
+def test_http_read_endpoints_and_path_traversal(tmp_path):
+    """只读端点：traces / trace / artifact / agents 的成功路径 + 400/404。
+
+    这些端点决定控制台能不能看产物与日志；路径穿越必须在 HTTP 层就被拒成 400，
+    不能靠下游异常冒成 500。
+    """
+    import urllib.error
+
+    from specflow import web as web_module
+    from specflow.artifacts.store import ArtifactStore
+
+    web_module._rate_buckets.clear()
+    settings = make_settings(tmp_path)
+    ArtifactStore(settings).save(
+        "design.md", "# 技术方案\n\n## 1 选型\n\n用标准库。\n", stage="S3", owner="tester"
+    )
+    traces = Path(settings.traces_dir)
+    traces.mkdir(parents=True, exist_ok=True)
+    (traces / "run.jsonl").write_text('{"seq": 1}\n', encoding="utf-8")
+
+    srv = _Server(settings)
+
+    def get(path: str):
+        request = urllib.request.Request(srv.base + path, headers=srv.auth())
+        return urllib.request.urlopen(request, timeout=5)
+
+    try:
+        with get("/api/traces") as response:
+            data = json.loads(response.read().decode("utf-8"))
+        assert [item["name"] for item in data["traces"]] == ["run.jsonl"]
+
+        with get("/api/trace?name=run.jsonl") as response:
+            data = json.loads(response.read().decode("utf-8"))
+        assert data["events"] == [{"seq": 1}]
+
+        with get("/api/artifact?name=design.md") as response:
+            data = json.loads(response.read().decode("utf-8"))
+        assert data["name"] == "design.md" and "选型" in data["body"]
+
+        with get("/api/agents") as response:
+            assert json.loads(response.read().decode("utf-8"))["summary"]["count"] == 0
+
+        for path in (
+            "/api/artifact",  # 缺 name
+            "/api/artifact?name=../state.json",  # 穿越
+            "/api/trace?name=../evil.jsonl",  # 穿越
+        ):
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                get(path)
+            assert exc.value.code == 400, path
+
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            get("/api/nope")
+        assert exc.value.code == 404
+    finally:
+        srv.close()
