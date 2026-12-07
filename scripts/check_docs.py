@@ -142,6 +142,8 @@ def check_release_version() -> list[str]:
 #: 原项目踩过的坑：README 一处写 20 篇、另一处写 21 篇，索引里其实是 21 篇；
 #: 链接与索引都对得上，只有人读的散文数字漂了，所以这里单列一条检查。
 ADR_COUNT_RE = re.compile(r"(\d+)\s*篇\s*(?:ADR|架构决策记录|决策)")
+#: 「当前 + 规模词」等于承诺一个会立刻过期的数字。要么指向 CI / 命令，要么写日期标明是快照。
+SCALE_CLAIM_RE = re.compile(r"当前(?:基线|规模|收集|用例数)")
 
 
 def check_adr_count_claims(root: Path | None = None) -> list[str]:
@@ -165,6 +167,30 @@ def check_adr_count_claims(root: Path | None = None) -> list[str]:
     return problems
 
 
+def check_scale_claims(root: Path | None = None) -> list[str]:
+    """「当前规模」类声明不许把数字写死。
+
+    用例数、源码行数、测试行数每个迭代都变。写成「当前基线：626 个用例」的结果是
+    文档在下一个迭代就变成假话（ADR 篇数已经踩过一次，所以有了 check_adr_count_claims）。
+    需要规模就指向 CI 或 `pytest --collect-only`；要留证据就给日期，标明是历史快照。
+    """
+    base = Path(root) if root is not None else REPO_ROOT
+    problems: list[str] = []
+    targets = [base / "README.md", *(sorted((base / "docs").glob("*.md")))]
+    for path in targets:
+        if not path.is_file():
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            match = SCALE_CLAIM_RE.search(line)
+            if match:
+                rel = path.relative_to(base).as_posix()
+                problems.append(
+                    f"{rel}:{lineno} 把规模写死（「{match.group(0)}」）；"
+                    "改为指向 CI / `pytest --collect-only`，或给日期标明是历史快照"
+                )
+    return problems
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验文档链接与 ADR 索引一致性")
     parser.add_argument("--verbose", action="store_true", help="打印每条被检查的链接")
@@ -176,6 +202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     problems += check_adr_index()
     problems += check_adr_numbering()
     problems += check_adr_count_claims()
+    problems += check_scale_claims()
     if args.release:
         problems += check_release_version()
 

@@ -56,3 +56,29 @@ def test_docs_prose_is_checked_too(tmp_path: Path) -> None:
     doc.write_text("索引里其实有 5 篇决策。\n", encoding="utf-8")
     problems = module.check_adr_count_claims(root)
     assert problems and "09-测试计划.md" in problems[0]
+
+
+def test_hardcoded_current_scale_is_reported(tmp_path: Path) -> None:
+    """「当前基线：626 个用例」这种写法下一个迭代就变成假话，必须报错。"""
+    module = _load_module()
+    root = _make_repo(tmp_path, adr_count=1, readme="共 1 篇 ADR。\n")
+    doc = root / "docs" / "05-里程碑.md"
+    doc.write_text(
+        "> **当前基线（2026-11-09）**：收集 626 个用例。\n> 历史快照（2026-11-01）：378 passed。\n",
+        encoding="utf-8",
+    )
+    problems = module.check_scale_claims(root)
+    # 只报第一行；第二行带日期、标明是历史快照，不该被报
+    assert len(problems) == 1, problems
+    assert "05-里程碑.md:1" in problems[0]
+
+
+def test_dated_snapshot_and_pointer_are_allowed(tmp_path: Path) -> None:
+    """给日期标明是快照、或指向 CI / 命令，都不算写死。"""
+    module = _load_module()
+    root = _make_repo(tmp_path, adr_count=1, readme="共 1 篇 ADR。\n")
+    (root / "docs" / "09-测试.md").write_text(
+        "> 历史快照（2026-10-30）：378 passed。\n> 今天的规模见 CI 或 `pytest --collect-only`。\n",
+        encoding="utf-8",
+    )
+    assert module.check_scale_claims(root) == []
