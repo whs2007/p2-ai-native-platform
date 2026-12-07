@@ -69,7 +69,7 @@ jobs:
         # 同上：node/npm 是镜像自带的，钉版本让 tests/e2e/test_node_s5.py
         # 在 CI 里真跑（Windows 格该用例自行 skip，理由见 ADR-028）。
         if: runner.os == 'Linux' && matrix.python == '3.13'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: "22"
       - name: Install (dev extras only)
