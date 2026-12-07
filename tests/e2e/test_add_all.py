@@ -77,6 +77,52 @@ def test_add_all_runs_every_task_and_aggregates(settings, repo: Path, four_task_
     assert body.count("| T") >= 4
 
 
+def test_add_all_isolates_a_failed_task(settings, repo: Path, four_task_plan, monkeypatch) -> None:
+    """--all 下单个任务的执行异常不能打断整批：报告要落库，其余任务照跑。
+
+    `run_task` 只把 GateBlocked 转成失败项；LLM 429 / 网络错误 / 非遵从模型的
+    JSON 校验失败都会冒泡出循环。原实现因此「一个任务挂 → 后面任务不跑 →
+    tdd-report.md 根本不落」，前面跑过的任务也白跑。这里让 T2 抛 LLMError，
+    断言 T1/T3/T4 仍执行、报告含四个任务、T2 的失败项可读。
+    """
+    from specflow.agents.loop import TDDRunner
+    from specflow.errors import LLMError
+
+    _run(settings, ["init"])
+    _run(settings, ["run", "/project-init"])
+    _run(settings, ["run", "/domain-input"])
+    _run(settings, ["run", "/prd-input", "docs/prd/visit-import.md"])
+    _run(settings, ["run", "/explore"])
+    _run(settings, ["run", "/tech-design"])
+    _run(settings, ["gate", "approve", "design", "--as", "tester", "--note", "选型可接受"])
+    _run(settings, ["run", "/plan-task"])
+
+    real_run_task = TDDRunner.run_task
+    attempted: list[str] = []
+
+    def flaky(self, task, **kwargs):
+        attempted.append(task["id"])
+        if task["id"] == "T2":
+            raise LLMError("DashScope 429: 使用量超出频率限制")
+        return real_run_task(self, task, **kwargs)
+
+    monkeypatch.setattr(TDDRunner, "run_task", flaky)
+
+    # 有任务需要人工介入 → 有界退出 3，而不是未预期错误 1
+    _run(settings, ["run", "/add", "--all"], expect=3)
+
+    assert attempted == ["T1", "T2", "T3", "T4"]
+
+    store = ArtifactStore(settings)
+    appendix = store.load("tdd-report.md").appendix() or {}
+    assert [task["task_id"] for task in appendix["tasks"]] == ["T1", "T2", "T3", "T4"]
+    by_id = {task["task_id"]: task for task in appendix["tasks"]}
+    assert by_id["T2"]["verdict"] == "needs_human"
+    assert any("429" in item["error"] for item in by_id["T2"]["failures"])
+    assert all(by_id[task_id]["verdict"] == "pass" for task_id in ("T1", "T3", "T4"))
+    assert appendix["verdict"] == "needs_human" and appendix["needs_human"] is True
+
+
 def test_add_all_rejects_when_task_list_is_empty(settings, repo: Path, capsys) -> None:
     """没有 tasks.md 时不给「--all 跑个寂寞」，明确报缺上游产物。
 

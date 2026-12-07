@@ -18,7 +18,7 @@ AI 写代码不缺能力，缺的是**过程约束**：上下文每次会话重�
 - **可选生产级属性**：`SPECFLOW_ENTERPRISE=1` 叠加 RBAC、防篡改审计链、弹性平台调用、CI 作业状态机。
 - **可嵌入**：`specflow` 作为 CLI 装进任意目标仓库，Hooks 由宿主（如 Claude Code）注册。
 - **可度量、可演练**：零依赖指标内核（Prometheus 文本出口）+ SLO/错误预算 + 性能基线退化门禁 + 灾备演练脚本，见 [17 可观测性](./docs/17-可观测性与SLO.md)、[16 灾备演练](./docs/16-灾备与恢复演练.md)。
-- **决策可追溯**：[30 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」，另有手动触发的可选真实联调档。
+- **决策可追溯**：[31 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」，另有手动触发的可选真实联调档。
 
 > 本项目为个人原理复现与演示实现，不含任何公司内部资产；平台后端均为本地等价实现，未接入真实企业内网。代码与文档仅用于学习、演示与技术交流。
 
@@ -219,7 +219,7 @@ p2-ai-native-platform/
 ├─ pyproject.toml             # 零运行时依赖；console_scripts: specflow
 ├─ .env.example / hooks.json  # live 模型配置模板；宿主 hooks 注册
 ├─ docs/                      # 项目文档：01-05、07-11、16-17 + adr/
-│  └─ adr/                    # 30 篇架构决策记录（背景 / 取舍 / 替代方案 / 验证方式）
+│  └─ adr/                    # 31 篇架构决策记录（背景 / 取舍 / 替代方案 / 验证方式）
 ├─ assets/                    # 本地素材（不入库）
 ├─ specflow/                  # 主包（stdlib only）
 │  ├─ cli.py config.py errors.py util.py jsonschema.py output_schemas.py doctor.py
@@ -262,7 +262,7 @@ p2-ai-native-platform/
 | 16 | [灾备与恢复演练](./docs/16-灾备与恢复演练.md) | 三类故障注入、RTO/RPO 口径、恢复手册、演练脚本用法与边界 |
 | 17 | [可观测性与 SLO](./docs/17-可观测性与SLO.md) | 指标清单、trace/结构化日志、SLO 与错误预算、与 doctor 的分工 |
 | 18 | [平台契约与接入指南](./docs/18-平台契约与接入指南.md) | 12 端点表、黑盒符合性验证、真实开源组件接入、不宣称项 |
-| ADR | [架构决策记录](./docs/adr/README.md) | 30 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、平台集成为什么不伪装企业接入…… |
+| ADR | [架构决策记录](./docs/adr/README.md) | 31 篇决策：为什么零依赖、为什么两个阻断门、审计链怎么防篡改、平台集成为什么不伪装企业接入…… |
 
 ## 8. 已知限制
 

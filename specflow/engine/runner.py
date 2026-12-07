@@ -1405,7 +1405,7 @@ class StageRunner:
     # S5 /add
     # ------------------------------------------------------------------ #
     def _run_add(self, stage: Stage, args: dict[str, Any]) -> RunResult:
-        from specflow.agents.loop import TDDRunner
+        from specflow.agents.loop import TDDOutcome, TDDRunner
 
         tasks_artifact = self._load("tasks.md")
         appendix = tasks_artifact.appendix() or {}
@@ -1427,9 +1427,33 @@ class StageRunner:
         design = self._load_optional("design.md")
         domain = self._load_optional("domain.md")  # domain 在仓库根，不在 artifacts；None 时 loop 自行降级
         runner = TDDRunner(self.settings, self.store, self.state_store, self.llm, self.indexer)
-        outcomes = []
+        outcomes: list[TDDOutcome] = []
         for task in selected:
-            outcome = runner.run_task(task, design=design, domain=domain)
+            try:
+                outcome = runner.run_task(task, design=design, domain=domain)
+            except Exception as exc:
+                # 单任务的执行异常（LLM 429 / 网络错误 / 非遵从模型的 JSON 校验失败等）
+                # 不该打断整批：`--all` 的语义是「每个任务都给个交代」，一个任务挂掉
+                # 就让后面的任务不跑、报告也不落，前面跑过的全白费。这里与 GateBlocked
+                # 在 loop 层的处理对齐——拦下来转成下一轮可见的失败项，而不是 traceback。
+                # 故意捕获 Exception 而非 SpecflowError：第三方 SDK 抛的是自己的异常类。
+                message = f"{type(exc).__name__}: {exc}"
+                outcome = TDDOutcome(
+                    task_id=str(task.get("id") or "?"),
+                    # 任务至少进入了这一轮（只是没跑完）；schema 的 rounds 下限是 1。
+                    rounds=1,
+                    verdict="needs_human",
+                    passed=0,
+                    total=0,
+                    failure_items=[
+                        {
+                            "case": "<task-error>",
+                            "error": message[:500],
+                            "action": "排查该任务的执行异常后，单任务重跑：specflow run \"/add --task <T>\"",
+                        }
+                    ],
+                    events=[],
+                )
             outcomes.append(outcome)
             self._trace(
                 stage, "tdd", status=outcome.verdict, data={"task": task["id"], "rounds": outcome.rounds}

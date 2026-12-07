@@ -7,6 +7,12 @@
 
 ### 修复
 
+- **`/add --all` 一个任务挂掉会抹掉整批结果**：`_run_add` 只兜了 `GateBlocked`，
+  LLM 429 / 网络错误 / 非遵从模型的 JSON 校验失败都会冒泡出循环——而报告是在循环
+  之后才 `_save`，于是前一个任务白跑、后面的不跑、`tdd-report.md` 根本不落。
+  修复：单任务异常转成 `<task-error>` 失败项 + `needs_human` outcome（TDD 循环层的
+  `GateBlocked` 转失败项原则往外扩一层），报告照常落库、其余任务照跑。
+  回归 `tests/e2e/test_add_all.py::test_add_all_isolates_a_failed_task`（ADR-031）。
 - **来源标注被当正文回灌，组织库规则层层污染** `feedback.apply_rules` /
   `actions._added_rule_texts`：渲染层（索引、组织注入）往规则行尾拼的
   「（来源：…）」标注是给人看的，但候选原样回灌 §2、发布时又原样提取，
