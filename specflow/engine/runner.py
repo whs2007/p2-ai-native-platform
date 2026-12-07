@@ -103,6 +103,39 @@ _CODE_SUFFIXES = {
 }
 
 
+def _sorted_unique(items: Iterable[str]) -> list[str]:
+    """去重且保持字典序——报告里的文件列表要能给机器比、不能随写入顺序抖动。"""
+    return sorted({item for item in items if item})
+
+
+def _actual_files(tdd_appendix: Mapping[str, Any] | None, project_dir: Path) -> list[dict[str, Any]]:
+    """从 S5 报告反推本轮真正写过的文件，并标出它现在是否还在。
+
+    `files` 由 `/add` 写进 tdd-report 附录（test_files + impl_files）。旧产物没有这个
+    字段，缺了就返回空列表——归档宁可显示「无记录」，也不拿模型的想象补位。
+    """
+    paths: list[str] = []
+    for task in (tdd_appendix or {}).get("tasks") or []:
+        for path in task.get("files") or []:
+            if isinstance(path, str) and path.strip() and path not in paths:
+                paths.append(path)
+    return [{"path": path, "exists": (project_dir / path).exists()} for path in sorted(paths)]
+
+
+def _changes_section(actual_files: list[dict[str, Any]], changes: list[Any]) -> str:
+    """§4 = 机器给的实跑文件（可核对）+ 模型给的说明（读起来顺，但不当事实）。"""
+    if actual_files:
+        parts: list[str] = []
+        for item in actual_files:
+            mark = "" if item.get("exists") else "（不存在）"
+            parts.append(f"`{item['path']}`{mark}")
+        head = "实跑写入：" + "、".join(parts)
+    else:
+        head = "实跑写入：（tdd-report.md 未记录文件，本行不代表无改动）"
+    body = "\n".join(f"- {item}" for item in changes) or "- （无说明）"
+    return f"{head}\n\n{body}"
+
+
 def _read_capped(path: Path, cap: int = _AST_CAP_BYTES) -> str:
     """受限读取：超大文件返回空串（跳过 ast 解析），保证画像有界。"""
     try:
@@ -1448,6 +1481,10 @@ class StageRunner:
                     "passed": outcome.passed,
                     "total": outcome.total,
                     "failures": outcome.failure_items,
+                    # 实跑写过哪些文件——S7 归档的变更清单据此锚定，防止模型按
+                    # 整特性自由叙述（live 实测出现过：只跑了 T1，归档却写了
+                    # importer.py 与 tests/test_importer.py）。
+                    "files": _sorted_unique([*outcome.test_files, *outcome.impl_files]),
                 }
                 for outcome in outcomes
             ],
@@ -1608,6 +1645,11 @@ class StageRunner:
     # ------------------------------------------------------------------ #
     # S7 /archive
     # ------------------------------------------------------------------ #
+    def _actual_files(self, tdd: Artifact | None) -> list[dict[str, Any]]:
+        return _actual_files(tdd.appendix() if tdd else None, self.settings.project_dir)
+
+    _changes_section = staticmethod(_changes_section)
+
     def _run_archive(self, stage: Stage, args: dict[str, Any]) -> RunResult:
         qa = self._load("qa-report.md")
         qa_appendix = qa.appendix() or {}
@@ -1620,6 +1662,10 @@ class StageRunner:
         tdd = self._load_optional("tdd-report.md")
         design = self._load_optional("design.md")
         tasks = self._load_optional("tasks.md")
+        # 归档的「变更清单」必须锚定实跑写入的文件：live 实测里模型按整特性
+        # 自由叙述（只跑了 T1，清单却写了 importer.py / tests/test_importer.py），
+        # 归档就成了不可核对的文案。actual_files 由 S5 产物反推，不给模型编的余地。
+        actual_files = self._actual_files(tdd)
         context = self._stage_context(
             stage,
             {
@@ -1627,6 +1673,7 @@ class StageRunner:
                 "tdd": tdd.appendix() if tdd else None,
                 "design": design.appendix() if design else None,
                 "tasks": tasks.appendix() if tasks else None,
+                "actual_files": actual_files,
             },
         )
         data = self._llm_json(stage, "archive", context)
@@ -1644,12 +1691,14 @@ class StageRunner:
                 or "- （无候选规则）",
             ),
             ("3 复用条目", "\n".join(f"- {item}" for item in data.get("reusable", [])) or "- （无）"),
-            ("4 变更清单", "\n".join(f"- {item}" for item in data.get("changes", [])) or "- （无）"),
+            ("4 变更清单", self._changes_section(actual_files, data.get("changes", []))),
         ]
         appendix = {
             "rules_proposed": data["rules_proposed"],
             "changes": data.get("changes", []),
             "reusable": data.get("reusable", []),
+            # 实跑写入的文件（机器事实）与模型叙述的 changes 分开存：前者可核对，后者只作说明。
+            "actual_files": actual_files,
             # 命令基线快照随归档一起进回灌闭环（B3，矩阵 #6）：approve 时刷新 AGENTS.md §4
             "commands_proposed": self._scan_repo()["commands"],
         }

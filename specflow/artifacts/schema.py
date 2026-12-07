@@ -259,6 +259,8 @@ _TDD_REPORT_APPENDIX: dict[str, Any] = {
                     "passed": {"type": "integer", "minimum": 0},
                     "total": {"type": "integer", "minimum": 0},
                     "failures": {"type": "array"},
+                    # 本轮实跑写入的文件（相对路径）。可选：旧产物没有这一项。
+                    "files": {"type": "array", "items": {"type": "string", "minLength": 1}},
                 },
             },
         },
@@ -306,6 +308,16 @@ _ARCHIVE_RECORD_APPENDIX: dict[str, Any] = {
         },
         "changes": _STR_LIST,
         "reusable": _STR_LIST,
+        # 实跑写入的文件（runner 从 tdd-report 反推注入，不经 LLM）；changes 是模型叙述，
+        # 这一项才是可核对的事实。
+        "actual_files": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["path", "exists"],
+                "properties": {"path": _STR1, "exists": {"type": "boolean"}},
+            },
+        },
         # B3（矩阵 #6）：命令基线快照随归档进回灌闭环；由 runner 注入，不经 LLM
         "commands_proposed": {
             "type": "array",

@@ -183,6 +183,20 @@ live 实测把「模型会不会写代码」这个问题推进到「模型有没
   `pytest tests` 全量卡在该用例不返回。改为 `sleep 3s` + `0.5s` 超时 + 耗时断言（<2.5s），
   全量 772 passed / 1 failed（已知沙箱 rmdir）/ 5 skipped、105s 正常结束。
 
+### A2 补口续 · live 全链路与归档事实锚定
+
+- **live 模型跑完 9 阶段全链路（S0A→S7）**：`scripts/demo.py --mode live` 一次跑通，232.36s
+  （10 条 `stage.finish` 累计 226.08s）；S4 越级执行被门控拦下（exit 2，17ms）、S5 三轮 7/7
+  （25,673 tokens）、S6 三段证据 pass、S7 产出候选规则 R-01～R-03。**平台后端是 mock**，
+  这条证据只证明「生成层 + 编排 + 门控」整链成立，不证明平台接入。
+  证据：`docs/evidence/live-demo-full-chain.json`。
+- **归档的「变更清单」不再由模型自由叙述**（[ADR-029](./docs/adr/029-归档变更清单锚定实跑文件.md)）：
+  上面那次跑里 S4 拆了 4 个任务、演示只跑 T1，S7 却按整特性写「重写 importer.py、
+  新增 tests/test_importer.py」——两个文件根本没动过。现在 `/add` 把实跑写入的文件记进
+  `tdd-report.md` 附录（`files[]`），`/archive` 据此注入 `actual_files` 并在 §4 首行原样列出
+  `实跑写入：…`，模型的 `changes` 降为说明行；旧产物缺字段时显示「未记录」而不是编。
+  回归：`tests/unit/test_archive_facts.py`（5 例）+ `tests/e2e/test_local_pipeline.py` 的链路断言。
+
 ### 已知边界
 
 - **mock 档只覆盖登记过的场景**：mock LLM 查表，能产出 Python / Go / Node 三套已登记的 S5 产物；

@@ -20,13 +20,14 @@ next: ""
 - TDD 报告：`{{tdd_report}}`
 - 方案摘要：`{{design_brief}}`
 - 现有规则（AGENTS.md §2）：`{{agents_rules}}`
+- 实际写入的文件（S5 实跑记录，机器产出）：`{{actual_files}}`
 
 ## 输出约束
 
 **只输出一个 JSON 对象**，不要 Markdown 代码围栏、不要解释。字段清单：
 
 - `summary`：变更摘要，至少 10 字
-- `changes`：字符串数组，本次实际改动
+- `changes`：字符串数组，本次实际改动。**只能写 `actual_files` 里列出的文件**；tasks.md 里还没执行的任务（`actual_files` 未覆盖的文件）不得写成"已变更"，最多写"未实现"
 - `rules_proposed`：数组，每条 `{ "id": "R-01", "text": "...", "source": "...", "criteria": "...", "counterexample": "..." }`；`text` 与 `criteria` 不得为空，`id` 形如 `R-01`
 - `reusable`：字符串数组，可复用经验/片段说明
 

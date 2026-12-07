@@ -1,0 +1,87 @@
+{
+  "probe": "scripts/demo.py --mode live --workdir .demo/live-1796626467",
+  "purpose": "9 阶段全链路（S0A→S7）在 live 模型下端到端跑通一次：验证的不是单点能力，而是「产物能喂下一阶段、门控真会拦、失败能收敛」这条链本身",
+  "recorded_at": "2026-12-07T14:58:19+08:00",
+  "llm": {
+    "provider": "阿里云百炼 DashScope（OpenAI 兼容）",
+    "model": "qwen-plus",
+    "mode": "live",
+    "cache": "off"
+  },
+  "platform": {
+    "mode": "mock",
+    "note": "平台后端（CI / staging RPC / 组织库）是 mock，不是真实平台。本报告只证明「LLM 生成层 + 引擎编排 + 门控」全链路成立，不证明平台接入。真实平台路径另见 scripts/demo.py --platform local（tests/e2e/test_local_pipeline.py 覆盖）。"
+  },
+  "fixture": ".demo/live-1796626467（演示仓：docs/domain/visit.md + src/visit_plan 桩 + pyproject 命令基线）",
+  "timing": {
+    "driver_reported_s": 232.36,
+    "stage_sum_s": 226.08,
+    "first_to_last_span_s": 230.05,
+    "note": "三个数都来自本次实跑：驱动自报合计 232.36s（含初始化与自检）、10 条 stage.finish 事件累计 226.08s、首末时间戳跨度 230.05s。差值是阶段之间的过渡开销。"
+  },
+  "stages": [
+    {"stage": "S0A", "command": "/project-init", "result": "ok", "elapsed_s": 0.12, "rounds": 1, "gate_failures": 0, "artifact": "repo-profile.md"},
+    {"stage": "S0B", "command": "/domain-input", "result": "ok", "elapsed_s": 24.12, "rounds": 1, "gate_failures": 0, "artifact": "domain.md（5 条规则 / 8 条术语）"},
+    {"stage": "S1", "command": "/prd-input", "result": "ok", "elapsed_s": 14.95, "rounds": 1, "gate_failures": 0, "artifact": "prd.md"},
+    {"stage": "S4", "command": "/plan-task", "result": "blocked", "elapsed_s": 0.02, "rounds": 1, "gate_failures": 1, "note": "演示门控：S2/S3 未完成时越级执行被拦（exit 2），17ms 内返回"},
+    {"stage": "S2", "command": "/explore", "result": "ok", "elapsed_s": 10.97, "rounds": 1, "gate_failures": 0, "artifact": "exploration.md"},
+    {"stage": "S3", "command": "/tech-design", "result": "ok", "elapsed_s": 22.94, "rounds": 1, "gate_failures": 0, "artifact": "design.md（选型 2 个 / 风险 3 条）"},
+    {"stage": "S4", "command": "/plan-task", "result": "ok", "elapsed_s": 21.22, "rounds": 1, "gate_failures": 0, "artifact": "tasks.md（4 个任务，FEAT-1026）"},
+    {"stage": "S5", "command": "/add --task T1", "result": "ok", "elapsed_s": 111.56, "rounds": 3, "gate_failures": 0, "artifact": "tdd-report.md + tdd-report.jsonl + tdd-plan.md"},
+    {"stage": "S6", "command": "/qa-validate", "result": "ok", "elapsed_s": 0.59, "rounds": 1, "gate_failures": 0, "artifact": "qa-report.md（verdict=pass）"},
+    {"stage": "S7", "command": "/archive", "result": "ok", "elapsed_s": 19.60, "rounds": 1, "gate_failures": 0, "artifact": "archive-record.md（候选规则 R-01～R-03）+ index.md"}
+  ],
+  "s5": {
+    "task": "T1 实现 Plan 模型类型强化与 from_dict 工厂方法",
+    "files": ["src/visit_plan/models.py", "tests/test_models.py"],
+    "verdict": "pass",
+    "rounds": 3,
+    "passed": 7,
+    "total": 7,
+    "llm_calls": 8,
+    "tokens_total": 25673,
+    "rounds_detail": [
+      {
+        "round": 1,
+        "planner_s": 11.73, "test_writer_s": 16.34, "executor_s": 8.12, "verifier_s": 0.53,
+        "tokens": 7944,
+        "result": "fail 6/7",
+        "failure": "tests/test_models.py::test_plan_init_rejects_str_plan_date"
+      },
+      {
+        "round": 2,
+        "planner_s": 11.85, "test_writer_s": 16.68, "executor_s": 8.80, "verifier_s": 0.0,
+        "tokens": 7036,
+        "result": "scope_blocked",
+        "failure": "Executor 的补丁 3 个 hunk 上下文不匹配（期望 '    def __post_init__(self) -> None:'，实际 '    store_code: str'）"
+      },
+      {
+        "round": 3,
+        "planner_s": 11.82, "test_writer_s": 16.59, "executor_s": 8.44, "verifier_s": 0.49,
+        "tokens": 10693,
+        "result": "pass 7/7",
+        "failure": ""
+      }
+    ],
+    "note": "第 2 轮的 scope_blocked 是 live 真踩出来的：模型给的 patch 上下文对不上，拦下后没有崩批、也没有空烧完最后一轮，第 3 轮整文件写入收敛。这条对应 ADR-028 的决定 1（拦截要变成失败项）与决定 7（无进展早停）。"
+  },
+  "s6": {
+    "verdict": "pass",
+    "evidence": [
+      {"type": "unit", "status": "passed", "detail": "pytest -q 全绿（rc=0）"},
+      {"type": "pipeline", "status": "passed", "detail": "RUN-2031 / 42s"},
+      {"type": "rpc", "status": "passed", "detail": "5 个 check：header_required / skip_blank_rows / dedupe_by_store_code / date_iso8601 / empty_file"}
+    ]
+  },
+  "s7": {
+    "rules_proposed": ["R-01", "R-02", "R-03"],
+    "human_gate": "agents-md 待人工 approve 后才写 AGENTS.md",
+    "known_gap": "本轮归档的「变更清单」按整特性叙述，写进了 importer.py / tests/test_importer.py —— 而 S5 只跑了 T1（models.py）。归档文案因此不可核对。已修：/add 在 tdd-report 里记录实跑文件，/archive 把它当机器事实注入并在 §4 首行原样列出（tests/unit/test_archive_facts.py）。本次记录保留原样，不追改。"
+  },
+  "boundaries": [
+    "单模型（qwen-plus）单次；未做跨模型 / 长稳回归。",
+    "平台后端是 mock：CI / RPC / 组织库都是本地假实现，真实平台路径不在本报告范围。",
+    "S5 按演示设计只跑 tasks.md 的 T1（4 个任务中的第 1 个），因此本报告不能当作「4 个任务全量通过」的证据。",
+    "CI 不接 live（无凭证）；本报告由 scripts/demo.py 可复现，耗时会随模型负载波动。"
+  ]
+}

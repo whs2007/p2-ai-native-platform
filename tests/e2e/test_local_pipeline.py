@@ -59,3 +59,12 @@ def test_local_demo_end_to_end(tmp_path: Path) -> None:
     assert runs and "passed" in runs[0].read_text(encoding="utf-8")
     org_rules = tmp_path / "org" / "rules.jsonl"
     assert org_rules.is_file() and org_rules.read_text(encoding="utf-8").strip()
+
+    # S7 的变更清单必须由 S5 实跑文件锚定：先有 tdd-report 里的 files，
+    # 才有 archive-record 首行的「实跑写入」。这条链断了就会退回「模型自由叙述」。
+    tdd = (workdir / ".spec" / "artifacts" / "tdd-report.md").read_text(encoding="utf-8")
+    assert '"files"' in tdd
+    archive = (workdir / ".spec" / "artifacts" / "archive-record.md").read_text(encoding="utf-8")
+    section = archive.split("## 4 变更清单", 1)[1]
+    assert section.lstrip().startswith("实跑写入：`"), section[:200]
+    assert '"actual_files"' in archive
