@@ -265,3 +265,258 @@ def test_device_login_idp_unreachable_is_failed_not_fake() -> None:
     )
     assert result.status == "failed"
     assert "conn refused" in result.detail
+
+
+# ---------------------------------------------------------------------- #
+# OIDC 设备流：discovery 归一 + 轮询各分支（此前只有 github 预设可用）
+# ---------------------------------------------------------------------- #
+def _endpoints_for() -> dict[str, str]:
+    return {
+        "device_endpoint": "https://idp.example.com/device",
+        "token_endpoint": "https://idp.example.com/token",
+        "userinfo_endpoint": "https://idp.example.com/userinfo",
+    }
+
+
+def test_endpoints_discovery_normalizes_device_authorization_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """标准 discovery 的 `device_authorization_endpoint` 必须归一成 `device_endpoint`。
+
+    原实现按 discovery 原始键返回，而 `device_login` 取的是 `device_endpoint`：
+    KeyError 被兜成「设备码申请失败」，于是**除 GitHub 预设外任何真实 IdP 都登不上**。
+    这条用例锁死键名契约。
+    """
+    from specflow import oidc as oidc_mod
+
+    doc = {
+        "device_authorization_endpoint": "https://idp.example.com/device",
+        "token_endpoint": "https://idp.example.com/token",
+        "userinfo_endpoint": "https://idp.example.com/userinfo",
+    }
+    monkeypatch.setattr(
+        oidc_mod, "_default_transport", lambda *_a, **_k: (200, json.dumps(doc).encode("utf-8"))
+    )
+    resolved = oidc_mod._endpoints("https://idp.example.com")
+    assert resolved["device_endpoint"] == "https://idp.example.com/device"
+    assert resolved["token_endpoint"] == "https://idp.example.com/token"
+    assert resolved["userinfo_endpoint"] == "https://idp.example.com/userinfo"
+
+
+def test_device_login_through_discovery_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """走 discovery（不注入 endpoints）也要能跑完整流程。"""
+    from specflow import oidc as oidc_mod
+
+    doc = {
+        "device_authorization_endpoint": "https://idp.example.com/device",
+        "token_endpoint": "https://idp.example.com/token",
+        "userinfo_endpoint": "https://idp.example.com/userinfo",
+    }
+    monkeypatch.setattr(
+        oidc_mod, "_default_transport", lambda *_a, **_k: (200, json.dumps(doc).encode("utf-8"))
+    )
+    post = _fake_post(
+        {
+            doc["device_authorization_endpoint"]: [
+                {"device_code": "DC", "user_code": "U", "verification_uri": "v", "interval": 0.01}
+            ],
+            doc["token_endpoint"]: [{"access_token": "AT"}],
+        }
+    )
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        post_json=post,
+        transport=_fake_transport({"sub": "u1", "preferred_username": "lin.xu"}),
+        sleep=lambda _: None,
+    )
+    assert result.status == "ok"
+    assert result.claims["user_id"] == "https://idp.example.com:u1"
+
+
+def test_device_login_discovery_unreachable_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specflow import oidc as oidc_mod
+
+    def boom(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("dns fail")
+
+    monkeypatch.setattr(oidc_mod, "_default_transport", boom)
+    result = device_login(issuer="https://idp.example.com", client_id="cid")
+    assert result.status == "unsupported"
+    assert "discovery" in result.detail
+
+
+def test_device_login_discovery_missing_field_is_unsupported(monkeypatch: pytest.MonkeyPatch) -> None:
+    from specflow import oidc as oidc_mod
+
+    monkeypatch.setattr(
+        oidc_mod,
+        "_default_transport",
+        lambda *_a, **_k: (200, b'{"token_endpoint": "https://idp.example.com/token"}'),
+    )
+    result = device_login(issuer="https://idp.example.com", client_id="cid")
+    assert result.status == "unsupported"
+    assert "device_authorization_endpoint" in result.detail
+
+
+def test_device_login_slow_down_increases_interval() -> None:
+    """slow_down 必须把间隔加 5s（RFC 8628 §3.5），否则会被 IdP 一直踢。"""
+    endpoints = _endpoints_for()
+    post = _fake_post(
+        {
+            endpoints["device_endpoint"]: [
+                {"device_code": "DC", "user_code": "U", "verification_uri": "v", "interval": 1.0}
+            ],
+            endpoints["token_endpoint"]: [
+                {"error": "slow_down"},
+                {"error": "slow_down"},
+                {"access_token": "AT"},
+            ],
+        }
+    )
+    slept: list[float] = []
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=_fake_transport({"sub": "u1"}),
+        sleep=slept.append,
+    )
+    assert result.status == "ok"
+    assert slept == [6.0, 10.0]  # 1+5；6+5=11 但单次 sleep 上限 10
+
+
+def test_device_login_access_denied_surfaces_description() -> None:
+    endpoints = _endpoints_for()
+    post = _fake_post(
+        {
+            endpoints["device_endpoint"]: [{"device_code": "DC", "user_code": "U", "verification_uri": "v"}],
+            endpoints["token_endpoint"]: [{"error": "access_denied", "error_description": "user refused"}],
+        }
+    )
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=_fake_transport({"sub": "u1"}),
+        sleep=lambda _: None,
+    )
+    assert result.status == "failed"
+    assert "access_denied" in result.detail
+    assert "user refused" in result.detail
+
+
+def test_device_login_missing_access_token_is_failed() -> None:
+    endpoints = _endpoints_for()
+    post = _fake_post(
+        {
+            endpoints["device_endpoint"]: [{"device_code": "DC", "user_code": "U", "verification_uri": "v"}],
+            endpoints["token_endpoint"]: [{"token_type": "bearer"}],
+        }
+    )
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=_fake_transport({"sub": "u1"}),
+        sleep=lambda _: None,
+    )
+    assert result.status == "failed"
+    assert "access_token" in result.detail
+
+
+def test_device_login_poll_timeout_stops_instead_of_looping_forever() -> None:
+    endpoints = _endpoints_for()
+    clock = {"t": 0.0}
+
+    def post(url: str, _body: Any, _headers: Any, _timeout: float):
+        if url == endpoints["device_endpoint"]:
+            return 200, {"device_code": "DC", "user_code": "U", "verification_uri": "v", "interval": 1.0}
+        return 200, {"error": "authorization_pending"}
+
+    def sleep(seconds: float) -> None:
+        clock["t"] += seconds
+
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=_fake_transport({"sub": "u1"}),
+        sleep=sleep,
+        now=lambda: clock["t"],
+        poll_timeout_s=10,
+    )
+    assert result.status == "failed"
+    assert "超时" in result.detail
+
+
+def test_device_login_missing_device_code_is_failed() -> None:
+    endpoints = _endpoints_for()
+    post = _fake_post({endpoints["device_endpoint"]: [{"user_code": "U"}]})
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=_fake_transport({"sub": "u1"}),
+        sleep=lambda _: None,
+    )
+    assert result.status == "failed"
+    assert "device_code" in result.detail
+
+
+def test_device_login_userinfo_failure_is_failed() -> None:
+    endpoints = _endpoints_for()
+    post = _fake_post(
+        {
+            endpoints["device_endpoint"]: [{"device_code": "DC", "user_code": "U", "verification_uri": "v"}],
+            endpoints["token_endpoint"]: [{"access_token": "AT"}],
+        }
+    )
+
+    def transport(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("ui down")
+
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=transport,
+        sleep=lambda _: None,
+    )
+    assert result.status == "failed"
+    assert "userinfo" in result.detail
+
+
+def test_device_login_userinfo_without_subject_is_failed() -> None:
+    endpoints = _endpoints_for()
+    post = _fake_post(
+        {
+            endpoints["device_endpoint"]: [{"device_code": "DC", "user_code": "U", "verification_uri": "v"}],
+            endpoints["token_endpoint"]: [{"access_token": "AT"}],
+        }
+    )
+    result = device_login(
+        issuer="https://idp.example.com",
+        client_id="cid",
+        endpoints=endpoints,
+        post_json=post,
+        transport=_fake_transport({"name": "无名"}),
+        sleep=lambda _: None,
+    )
+    assert result.status == "failed"
+    assert "用户标识" in result.detail
+
+
+def test_http_post_json_rejects_plain_http() -> None:
+    """IdP 端点只允许 https——明文 HTTP 直接拒绝，不发请求。"""
+    from specflow.errors import UsageError
+    from specflow.oidc import _http_post_json
+
+    with pytest.raises(UsageError):
+        _http_post_json("http://idp.example.com/token", {}, {}, 1.0)

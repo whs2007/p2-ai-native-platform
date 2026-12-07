@@ -35,7 +35,6 @@ GITHUB_DEVICE = {
     "device_endpoint": "https://github.com/login/device/code",
     "token_endpoint": "https://github.com/login/oauth/access_token",
     "userinfo_endpoint": "https://api.github.com/user",
-    "userinfo_style": "github",
 }
 
 
@@ -96,7 +95,13 @@ def _default_transport(
 
 
 def _endpoints(issuer: str) -> dict[str, str]:
-    """解析端点。`github` 是内置预设；标准 issuer 走 discovery；不支持的形式报配置错误。"""
+    """解析端点。`github` 是内置预设；标准 issuer 走 discovery；不支持的形式报配置错误。
+
+    返回值与 `GITHUB_DEVICE` 用同一套键（`device_endpoint` / `token_endpoint` /
+    `userinfo_endpoint`）。discovery 文档里该字段叫 `device_authorization_endpoint`，
+    必须在归一化时就改名——否则 `device_login` 取不到，任何标准 IdP 都会以
+    「设备码申请失败」告终（只剩 GitHub 预设能用）。
+    """
     if issuer.strip().lower() == "github":
         return dict(GITHUB_DEVICE)
     if not issuer.lower().startswith("https://"):
@@ -113,7 +118,11 @@ def _endpoints(issuer: str) -> dict[str, str]:
     missing = [key for key in required if not doc.get(key)]
     if missing:
         raise UsageError(f"OIDC discovery 缺少端点字段：{', '.join(missing)}（该 IdP 可能不支持设备流）")
-    return {key: str(doc[key]) for key in required}
+    return {
+        "device_endpoint": str(doc["device_authorization_endpoint"]),
+        "token_endpoint": str(doc["token_endpoint"]),
+        "userinfo_endpoint": str(doc["userinfo_endpoint"]),
+    }
 
 
 def device_login(
@@ -144,7 +153,7 @@ def device_login(
     except UsageError as exc:
         return DeviceFlowResult(status="unsupported", detail=str(exc))
 
-    provider = "github" if issuer.lower() == "github" else issuer
+    provider = "github" if issuer.strip().lower() == "github" else issuer
     transport_fn = transport or _default_transport
     post_fn = post_json or _http_post_json
     headers = {"Accept": "application/json", "User-Agent": "specflow-oidc"}

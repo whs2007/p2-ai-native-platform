@@ -69,3 +69,18 @@
   unsupported 诚实性、缓存回写、pending→ok 轮询、expired_token、IdP 不可达。
 - `specflow auth oidc-login`（无配置）：输出 unsupported 原因，退出码 3，不落令牌。
 - 有真实 IdP 凭证时：`specflow auth oidc-login --issuer github --client-id <id>` 全流程。
+
+## 勘误（2026-12-07）：标准 discovery issuer 此前实际不可用
+
+上文的「支持 `github` 预设与标准 discovery issuer」在当时**只对 GitHub 成立**：
+discovery 文档里的设备授权端点叫 `device_authorization_endpoint`，而 `_endpoints()`
+按原始键返回、`device_login()` 取的是 `device_endpoint`——KeyError 被兜成
+「设备码申请失败」，任何非 GitHub 的 IdP 都登不上。凭证再齐也走不通。
+
+修复：`_endpoints()` 归一化时就改名成 `device_endpoint`，与 `GITHUB_DEVICE` 同一套键；
+顺手删掉从未被读取的死字段 `userinfo_style`，并让 provider 判定统一 `strip().lower()`。
+回归用例 `test_endpoints_discovery_normalizes_device_authorization_key` 与
+`test_device_login_through_discovery_end_to_end` 锁住这条契约（`oidc.py` 65% → 87%）。
+
+教训：凡是"实现完成、只差外部凭证"的结论，都必须有一条**不依赖外部凭证**的
+端到端用例证明链路本身是通的——否则堵住的是代码，不是环境。
