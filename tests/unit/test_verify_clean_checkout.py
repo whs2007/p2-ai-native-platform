@@ -27,7 +27,8 @@ def script():
 
 def test_tracked_files_are_relative_and_exist(script) -> None:
     names = script.tracked_files(REPO_ROOT)
-    assert names, "git ls-files 应该有内容"
+    if not names:
+        pytest.skip("不在 git 工作区内（用本脚本导出的纯净副本跑就会这样）")
     assert "pyproject.toml" in names
     assert all(not name.startswith(".git/") for name in names)
     assert all(not name.startswith(".venv/") for name in names)
@@ -55,15 +56,28 @@ def test_copy_worktree_skips_missing_and_copies_content(script, tmp_path: Path) 
     )
 
 
-def test_clean_env_strips_host_delete_guards(script, monkeypatch) -> None:
+def test_clean_env_strips_host_delete_guards(script, monkeypatch, tmp_path) -> None:
     """宿主的删除拦截开关不能带进副本，否则副本行为与本机不同、结论不可比。"""
     monkeypatch.setenv("CODEBUDDY_SAFE_DELETE_ENABLED", "0")
     monkeypatch.setenv("CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR", "x")
     monkeypatch.setenv("CODEBUDDY_TOOL_CALL_ID", "y")
     monkeypatch.setenv("SPECFLOW_KEEP_ME", "1")
-    env = script._clean_env()
+    env = script._clean_env(tmp_path)
     assert "CODEBUDDY_SAFE_DELETE_ENABLED" not in env
     assert "CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR" not in env
     assert "CODEBUDDY_TOOL_CALL_ID" not in env
     assert env.get("SPECFLOW_KEEP_ME") == "1"
     assert os.environ.get("CODEBUDDY_TOOL_CALL_ID") == "y"
+
+
+def test_clean_env_pins_writable_temp_inside_copy(script, tmp_path) -> None:
+    """TMPDIR/TEMP/TMP 必须钉到副本内：宿主 temp 不可写时 pytest 建临时文件会直接崩。
+
+    钉死之后副本不再继承宿主环境，也就不会把 `mkdtemp()` 落到仓库根目录
+    （旧版就是这么在根目录堆出几十个随机名空目录的）。
+    """
+    env = script._clean_env(tmp_path)
+    expected = str(tmp_path / ".tmp-temp")
+    for key in ("TMPDIR", "TEMP", "TMP"):
+        assert env.get(key) == expected, key
+    assert (tmp_path / ".tmp-temp").is_dir()

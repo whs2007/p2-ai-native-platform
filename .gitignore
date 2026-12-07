@@ -86,3 +86,6 @@ deploy/data/
 
 # Node fixture 安装产物（本地跑 npm test 时可能生成，不入库）
 node_modules/
+
+# verify_clean_checkout.py 的临时副本（清理失败时残留，也不能入库）
+/specflow-clean-*/

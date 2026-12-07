@@ -85,13 +85,19 @@ def run_pytest(dest: Path, pytest_args: list[str], python: str) -> int:
     proc = subprocess.run(
         [python, "-m", "pytest", *pytest_args],
         cwd=str(dest),
-        env={**_clean_env(), "PYTHONPATH": ""},
+        env={**_clean_env(dest), "PYTHONPATH": ""},
     )
     return proc.returncode
 
 
-def _clean_env() -> dict[str, str]:
-    """去掉宿主的临时目录/删除拦截注入，避免把它们的行为带进副本。"""
+def _clean_env(dest: Path) -> dict[str, str]:
+    """去掉宿主的临时目录/删除拦截注入，并给子进程一个确定可写的 temp。
+
+    为什么必须显式给 `TMPDIR`：把 `tempfile.gettempdir()` 交给宿主，某些环境（本机就是）
+    候选目录全不可写，pytest 的捕获层在建 `TemporaryFile` 时就抛
+    `FileNotFoundError: No usable temporary directory`——看起来像测试代码坏了，其实是
+    环境没有临时目录。副本内的 `.tmp-temp/` 一定可写，直接钉死。
+    """
     import os
 
     env = dict(os.environ)
@@ -101,7 +107,25 @@ def _clean_env() -> dict[str, str]:
         "CODEBUDDY_SAFE_DELETE_ENABLED",
     ):
         env.pop(key, None)
+    temp_dir = dest / ".tmp-temp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    for key in ("TMPDIR", "TEMP", "TMP"):
+        env[key] = str(temp_dir)
     return env
+
+
+def _workdir() -> Path:
+    """工作目录放仓库内 `.tmp/`：系统临时目录可能不可写，且 .tmp/ 已被忽略。
+
+    系统 temp 不可用时 `mkdtemp` 直接抛异常；本机就是这种状态。仓库内建目录既可靠，
+    又不会把副本留在 `git status` 里。
+    """
+    base = REPO_ROOT / ".tmp"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="clean-", dir=str(base)))
+    except OSError:  # pragma: no cover - 仓库不可写时退回系统 temp
+        return Path(tempfile.mkdtemp(prefix="specflow-clean-"))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -132,7 +156,7 @@ def main(argv: list[str] | None = None) -> int:
         print("[clean-checkout] git ls-files 为空，确认在仓库根目录执行", file=sys.stderr)
         return 2
 
-    dest = Path(tempfile.mkdtemp(prefix="specflow-clean-"))
+    dest = _workdir()
     try:
         copied = copy_worktree(REPO_ROOT, dest, names)
         print(f"[clean-checkout] 副本 {dest}（{copied} 个跟踪文件）", flush=True)
@@ -140,6 +164,10 @@ def main(argv: list[str] | None = None) -> int:
             print("[clean-checkout] 副本里出现了 .pytest-tmp，构造有问题", file=sys.stderr)
             return 2
         pytest_args = list(args.tests or [])
+        if not args.tests:
+            # 这个模块自己测的是「用 git ls-files 导出副本」——副本里没有 .git，
+            # 在副本内跑它必然是假红（不是待验对象），全量时默认跳过。
+            pytest_args.append("--ignore=tests/unit/test_verify_clean_checkout.py")
         if args.keyword:
             pytest_args += ["-k", args.keyword]
         return run_pytest(dest, pytest_args, args.python)
@@ -148,6 +176,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[clean-checkout] 保留副本：{dest}", flush=True)
         else:
             shutil.rmtree(dest, ignore_errors=True)
+            if dest.exists():
+                # ignore_errors 会把"删不掉"咽下去，留一个几百 MB 的副本还以为是干净退出。
+                # 本机沙箱的 trash 通道对某些目录会失败，但 cmd 的 rmdir 能过。
+                print(
+                    f"[clean-checkout] 副本未清理：{dest}\n  手动清理：cmd /c rmdir /s /q \"{dest}\"",
+                    file=sys.stderr,
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":
