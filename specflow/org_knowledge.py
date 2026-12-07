@@ -190,9 +190,36 @@ class OrgStore:
             }
         self._ensure()
         self._authorize("org:publish", str(self.root), by=by)
-        locked = self._acquire_publish_lock()
-        if not locked:
+        if not self._acquire_publish_lock():
             raise ConcurrentPublish("组织库发布锁等待超时（可能有并发写入），请稍后重试")
+        # 锁必须在**所有**退出路径上释放。此前只有 CAS 分支手动释放，
+        # 写 index.json 失败 / 写项目快照失败 / 审计抛错都会把锁留在盘上，
+        # 后续发布要白等 5 秒陈旧清理才能继续（已复现：锁残留为 True，
+        # 下一次 publish 耗时 5.01s）。publish_commands 一直有 try/finally，
+        # 这里补齐同一约束。
+        try:
+            return self._publish_locked(
+                project=project,
+                requirement=requirement,
+                rules=rules,
+                conflicts=conflicts,
+                version=version,
+                by=by,
+            )
+        finally:
+            self._release_publish_lock()
+
+    def _publish_locked(
+        self,
+        *,
+        project: str,
+        requirement: str,
+        rules: Iterable[Mapping[str, Any]],
+        conflicts: Iterable[str] = (),
+        version: str = "",
+        by: str = "",
+    ) -> dict[str, Any]:
+        """`publish` 的持锁主体；调用前必须已持有发布锁。"""
         existing = self._read_lines(self.rules_path)
         before_count = len(existing)
         seen = {normalize_rule(str(item.get("text") or "")) for item in existing}
@@ -244,7 +271,6 @@ class OrgStore:
 
         all_rules = self._read_lines(self.rules_path)
         if len(all_rules) != before_count + len(published):
-            self._release_publish_lock()
             raise ConcurrentPublish(
                 f"CAS 失败：发布期间规则数异常变化（期望 {before_count + len(published)}，实际 {len(all_rules)}）"
             )
@@ -278,7 +304,6 @@ class OrgStore:
                 indent=2,
             ),
         )
-        self._release_publish_lock()
         return {
             "published": published,
             "skipped_duplicate": skipped,
@@ -526,10 +551,13 @@ class OrgStore:
             ],
         }
         target = Path(path)
-        atomic_write_text(target, json.dumps(bundle, ensure_ascii=False, indent=2) + "\n")
-        digest = hashlib.sha256(
-            json.dumps(bundle, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        ).hexdigest()[:16]
+        payload = json.dumps(bundle, ensure_ascii=False, indent=2) + "\n"
+        atomic_write_text(target, payload)
+        # 摘要必须对**落盘字节**计算：调用方拿它校验导出文件的完整性。
+        # 此前是「sort_keys 重建一份再算」，与写盘字节（indent=2、未排序键、
+        # 末尾换行）处处不同，这个值永远对不上文件本身（已复现：返回
+        # 5dab69d6d7da06d2，文件真实摘要 8b02834b115f107c）。
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
         return {
             "path": str(target),
             "rules": len(bundle["rules"]),

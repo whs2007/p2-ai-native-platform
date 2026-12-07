@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import time
+
+import pytest
+
 from specflow.org_knowledge import OrgStore, normalize_rule
 
 AGENTS = """# AGENTS.md — demo 基线规则
@@ -97,3 +102,39 @@ def test_disabled_store_never_writes(tmp_path) -> None:
     path.write_text(AGENTS, encoding="utf-8")
     assert store.inject_agents_md(path)["changed"] is False
     assert path.read_text(encoding="utf-8") == AGENTS
+
+
+def test_export_bundle_digest_covers_the_written_bytes(tmp_path) -> None:
+    """返回的 sha256 必须是导出文件的摘要——它的全部用途就是校验文件完整性。
+
+    此前是对「sort_keys 重建的一份序列化」取摘要，与写盘字节（indent=2、
+    未排序键、末尾换行）处处不同，跨环境迁移时校验永远失败。
+    """
+    store = OrgStore(tmp_path / "org", enabled=True)
+    store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "必须写回归测试"}])
+    bundle = tmp_path / "bundle.json"
+    info = store.export_bundle(bundle)
+    assert info["sha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest()[:16]
+
+
+def test_publish_releases_lock_when_index_write_fails(tmp_path, monkeypatch) -> None:
+    """发布中途写盘失败必须释放锁，否则后续发布要白等 5 秒陈旧清理。"""
+    from specflow import org_knowledge
+
+    store = OrgStore(tmp_path / "org", enabled=True)
+    real = org_knowledge.atomic_write_text
+
+    def fail_on_index(path, text, *args, **kwargs):
+        if str(path).endswith("index.json"):
+            raise OSError("模拟磁盘写失败")
+        return real(path, text, *args, **kwargs)
+
+    monkeypatch.setattr(org_knowledge, "atomic_write_text", fail_on_index)
+    with pytest.raises(OSError):
+        store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "规则一"}])
+    assert not store.lock_path.exists()
+
+    monkeypatch.setattr(org_knowledge, "atomic_write_text", real)
+    started = time.monotonic()
+    store.publish(project="repo-a", requirement="REQ-2", rules=[{"id": "R-02", "text": "规则二"}])
+    assert time.monotonic() - started < 1.0

@@ -5,7 +5,25 @@
 
 ## [Unreleased]
 
-（下一版待记）
+### 修复
+
+- **组织知识库导出包的 `sha256` 校验不了文件** `OrgStore.export_bundle`：摘要算在
+  「`sort_keys=True` 重建的一份序列化」上，而落盘的是 `indent=2`、未排序键、末尾带换行的
+  字节 —— 两者处处不同，这个值永远对不上导出的文件本身，跨环境迁移时校验形同虚设。
+  改为对落盘 payload 的字节取摘要。
+- **组织库发布失败会留下发布锁** `OrgStore.publish`：只有 CAS 分支手动释放锁，
+  写 `index.json` 失败 / 写项目快照失败 / 审计抛错都会把 `.publish.lock` 留在盘上，
+  后续发布要白等 5 秒陈旧清理才能继续。改为把持锁主体抽到 `_publish_locked`，
+  由 `publish` 的 `finally` 统一释放（`publish_commands` 一直是这么做的）。
+- **流水线中途异常会让作业永远停在 `running`** `LocalPlatform.pipeline_trigger`：
+  作业先 `queued → running`，一旦 `_run_pytest` / `_build_manifest` 等步骤抛异常，
+  迁到终态的那段代码根本走不到，`job.json` 里只剩 `queued → running`，
+  只能靠外部主动 `check_timeout` 兜底。改为把作业主体抽到 `_pipeline_steps`，
+  异常时先 `_abort_job` 迁移到 `failed` 再上抛原始异常。
+- **源码清单会静默吞掉不可读文件** `LocalPlatform._build_manifest`：
+  `except OSError: continue` 让清单声称「这就是全部源码」而实际少了文件，
+  审计据此判断产物完整性时会漏。改为记入 `unreadable` 字段
+  （写进 `manifest.json`，并在流水线步骤 detail 里明示）。
 
 ## [3.4.0] - 2026-12-07
 

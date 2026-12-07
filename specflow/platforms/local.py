@@ -17,6 +17,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import logging
 import os
 import re
 import sys
@@ -39,6 +40,8 @@ from specflow.platforms.ocr import run_ocr
 from specflow.util import atomic_write_text, ensure_http_url, now_iso, rel_posix
 
 __all__ = ["LocalPlatform"]
+
+log = logging.getLogger(__name__)
 
 FIXTURE_PIPELINE_FAIL = "pipeline-fail"
 FIXTURE_RPC_ERROR = "rpc-error"
@@ -533,12 +536,16 @@ class LocalPlatform:
         digest = hashlib.sha256()
         total_bytes = 0
         files: list[str] = []
+        unreadable: list[str] = []
         for path in self._iter_source_files():
+            rel = rel_posix(path, self.settings.project_dir)
             try:
                 data = path.read_bytes()
-            except OSError:
+            except OSError as exc:
+                # 静默跳过会让 manifest 声称「这就是全部源码」，而实际少了文件；
+                # 审计据此判断产物完整性时会漏。显式记账，让人看得见缺口。
+                unreadable.append(f"{rel}: {type(exc).__name__}")
                 continue
-            rel = rel_posix(path, self.settings.project_dir)
             rel_bytes = rel.encode("utf-8")
             # 长度前缀 + 分隔符：消除 rel+data 拼接的边界歧义（审计 P1-17）
             digest.update(b"specflow-manifest-v2\0")
@@ -554,9 +561,10 @@ class LocalPlatform:
             "file_count": len(files),
             "bytes": total_bytes,
             "sha256": digest.hexdigest(),
+            "unreadable": unreadable,
         }
         self._write_json(run_dir / "manifest.json", manifest)
-        return {key: manifest[key] for key in ("file_count", "bytes", "sha256")}
+        return {key: manifest[key] for key in ("file_count", "bytes", "sha256", "unreadable")}
 
     def pipeline_trigger(self, branch: str) -> dict[str, Any]:
         run_id = "RUN-" + datetime.now(UTC).strftime("%Y%m%d%H%M%S") + "-" + os.urandom(3).hex()
@@ -573,6 +581,25 @@ class LocalPlatform:
                 correlation_id=correlation_id(),
             )
             runtime.jobs.transition(job_record.job_id, "running", by="runner", audit=runtime.audit)
+        try:
+            return self._pipeline_steps(run_id, run_dir, branch, runtime, job_record)
+        except Exception as exc:
+            # 作业一旦创建就必须离开 running。否则流水线中途抛异常时 job.json
+            # 永远停在 running，`pipeline_status` 与审计看到的是「永不结束的
+            # 作业」，只能靠 check_timeout 在外部被主动调用才收敛（已复现：
+            # 轨迹只有 queued → running，没有终态）。
+            self._abort_job(runtime, job_record, exc)
+            raise
+
+    def _pipeline_steps(
+        self,
+        run_id: str,
+        run_dir: Path,
+        branch: str,
+        runtime: Any | None,
+        job_record: Any,
+    ) -> dict[str, Any]:
+        """`pipeline_trigger` 的作业主体；异常由调用方收口为 failed。"""
         started = time.monotonic()
         steps: list[dict[str, Any]] = []
         logs: list[str] = []
@@ -592,13 +619,16 @@ class LocalPlatform:
         logs.append(f"[pytest] {unit['status']}: {unit['detail']}\n{unit['output'][:800]}")
 
         manifest = self._build_manifest(run_dir)
-        steps.append(
-            {
-                "name": "build-manifest",
-                "status": "passed",
-                "detail": f"{manifest['file_count']} 个文件 / {manifest['bytes']} 字节 / sha256={manifest['sha256'][:12]}",
-            }
+        detail = (
+            f"{manifest['file_count']} 个文件 / {manifest['bytes']} 字节 / sha256={manifest['sha256'][:12]}"
         )
+        if manifest["unreadable"]:
+            detail += (
+                f"（{len(manifest['unreadable'])} 个文件不可读、未计入清单："
+                + "；".join(manifest["unreadable"][:3])
+                + "）"
+            )
+        steps.append({"name": "build-manifest", "status": "passed", "detail": detail})
         logs.append(f"[build-manifest] {steps[-1]['detail']}")
 
         if self.fixture == FIXTURE_PIPELINE_FAIL:
@@ -651,6 +681,22 @@ class LocalPlatform:
             result["job_id"] = job_record.job_id
             result["state"] = job.get("state")
         return result
+
+    @staticmethod
+    def _abort_job(runtime: Any, job_record: Any, exc: BaseException) -> None:
+        """把未收口的作业迁移到 failed；本身失败也绝不掩盖原始异常。"""
+        if runtime is None or job_record is None:
+            return
+        try:
+            runtime.jobs.transition(
+                job_record.job_id,
+                "failed",
+                by="runner",
+                reason=f"流水线异常中断：{type(exc).__name__}: {exc}"[:200],
+                audit=runtime.audit,
+            )
+        except Exception:  # 状态已终态或迁移被拒：只记日志，让原始异常照常上抛
+            log.debug("作业失败态回写失败（状态可能已是终态）", exc_info=True)
 
     def pipeline_status(self, run_id: str) -> dict[str, Any]:
         job_path = self.runs_dir / str(run_id) / "job.json"

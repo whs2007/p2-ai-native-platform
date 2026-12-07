@@ -29,6 +29,26 @@ def _platform(tmp_path: Path, **overrides) -> LocalPlatform:
     return platform
 
 
+class _FakeAudit:
+    def emit(self, **_kwargs) -> None:
+        return None
+
+
+class _FakeRuntime:
+    """只提供 LocalPlatform 真正用到的两样东西：作业仓与审计。"""
+
+    def __init__(self, root: Path) -> None:
+        from specflow import auth
+        from specflow.enterprise.jobs import JobStore
+
+        self.jobs = JobStore(root)
+        self.audit = _FakeAudit()
+        self._auth = auth
+
+    def issue_identity(self, settings):
+        return self._auth.ensure_identity(settings)
+
+
 def _seed_repo(settings: Settings) -> None:
     repo = Path(settings.project_dir)
     (repo / "tests").mkdir(parents=True, exist_ok=True)
@@ -133,3 +153,43 @@ def test_rpc_error_fixture_returns_failure(tmp_path: Path) -> None:
     result = platform.rpc_call("visit.import.validate", {"feature_id": "FEAT-1026", "cases": 3})
     assert result["ok"] is False
     assert result["error"]["code"] == "STAGING_UNAVAILABLE"
+
+
+def test_manifest_records_unreadable_files_instead_of_dropping_them(tmp_path: Path) -> None:
+    """清单不能静默少文件——审计靠它判断产物完整性，缺口必须可见。"""
+    platform = _platform(tmp_path)
+    repo = Path(platform.settings.project_dir)
+    real = repo / "a.py"
+    real.write_text("x = 1\n", encoding="utf-8")
+    ghost = repo / "ghost.py"  # 不落盘：read_bytes 抛 FileNotFoundError（OSError 子类）
+    platform._iter_source_files = lambda: [real, ghost]
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    manifest = platform._build_manifest(run_dir)
+
+    assert manifest["file_count"] == 1
+    assert len(manifest["unreadable"]) == 1
+    assert "ghost.py" in manifest["unreadable"][0]
+    saved = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert saved["unreadable"] == manifest["unreadable"]
+
+
+def test_pipeline_trigger_marks_job_failed_when_a_step_raises(tmp_path: Path, monkeypatch) -> None:
+    """流水线中途异常必须把作业收口到 failed，不能永远停在 running。"""
+    settings = _settings(tmp_path)
+    platform = LocalPlatform(settings, runtime=_FakeRuntime(tmp_path / "jobs"))
+
+    def boom() -> dict:
+        raise RuntimeError("模拟 pytest 步骤崩了")
+
+    monkeypatch.setattr(platform, "_run_pytest", boom)
+    with pytest.raises(RuntimeError):
+        platform.pipeline_trigger("main")
+
+    jobs = sorted((tmp_path / "jobs").glob("JOB-*.json"))
+    assert len(jobs) == 1
+    record = json.loads(jobs[0].read_text(encoding="utf-8"))
+    assert record["state"] == "failed"
+    assert [step["to"] for step in record["history"]] == ["queued", "running", "failed"]
+    assert "模拟 pytest 步骤崩了" in record["reason"]
