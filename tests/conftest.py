@@ -65,10 +65,14 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     # 后缀带单调时间戳：上次跑挂了会留下同名 PID 目录，PID 被复用时 pytest
     # 启动清理旧目录可能撞上 safe-delete 拦截，直接换一个全新目录绕开。
-    # 不预建目录：pytest 发现 basetemp 已存在会先 rmtree，沙箱里 trash 失败会
+    # basetemp 本身不预建：pytest 发现它已存在会先 rmtree，沙箱里 trash 失败会
     # 让所有 tmp_path 用例在 setup 阶段报错；不存在时它自己创建，跳过清理。
+    # 但**父目录必须建**：pytest 用的是 `basetemp.mkdir(mode=0o700)`（无 parents），
+    # 全新 checkout 里没有 .pytest-tmp/，495 条 tmp_path 用例会一起 setup 报
+    # FileNotFoundError（CI 真红过一次）。
     suffix = f"p{os.getpid()}-{int(time.time() * 1000) % 10_000_000}"
     base = PLATFORM_ROOT / ".pytest-tmp" / suffix
+    base.parent.mkdir(parents=True, exist_ok=True)
     config.option.basetemp = str(base)
 
 
