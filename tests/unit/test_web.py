@@ -496,3 +496,61 @@ def test_http_read_endpoints_and_path_traversal(tmp_path):
         assert exc.value.code == 404
     finally:
         srv.close()
+
+
+def test_sse_classifies_connection_abort_as_aborted_not_error(tmp_path, monkeypatch):
+    """客户端断开（含 Windows 常见的 ConnectionAbortedError）应记 aborted，
+    不能落进通用 except 被误记成 error 污染审计；报错事件发不出去也别二次炸。"""
+    from specflow.web import Handler
+
+    class _BrokenPipe:
+        def __init__(self, exc: Exception | None) -> None:
+            self._exc = exc
+            self.written: list[str] = []
+
+        def write(self, data: bytes) -> int:
+            if self._exc is not None:
+                raise self._exc
+            self.written.append(data.decode("utf-8"))
+            return len(data)
+
+        def flush(self) -> None:
+            return None
+
+    def _make(exc: Exception | None):
+        fake = Handler.__new__(Handler)
+        fake.settings = make_settings(tmp_path)
+        fake.wfile = _BrokenPipe(exc)
+        captured: list[dict] = []
+
+        def audit(action, *, outcome, resource, detail=None):
+            captured.append({"action": action, "outcome": outcome})
+
+        fake._audit_result = audit  # type: ignore[method-assign]
+        # 桩掉 HTTP 响应机制：_sse 只需要往 wfile 写事件
+        fake.log_message = lambda *a, **k: None  # type: ignore[method-assign]
+        fake.send_response = lambda *a, **k: None  # type: ignore[method-assign]
+        fake.send_header = lambda *a, **k: None  # type: ignore[method-assign]
+        fake.end_headers = lambda: None  # type: ignore[method-assign]
+        return fake, captured
+
+    def runner(settings, command_line):
+        yield {"type": "log", "line": "hi"}
+        if command_line == "boom":
+            raise RuntimeError("阶段炸了")
+
+    # 1) Windows 断连形态：ConnectionAbortedError → aborted
+    fake, captured = _make(ConnectionAbortedError())
+    Handler._sse(fake, "normal", runner, audit_action="web.run", audit_resource="stage:normal")
+    assert captured == [{"action": "web.run", "outcome": "aborted"}]
+
+    # 2) 真异常 + 连接还活着：outcome=error，且错误事件已发出
+    fake, captured = _make(None)
+    Handler._sse(fake, "boom", runner, audit_action="web.run", audit_resource="stage:boom")
+    assert captured == [{"action": "web.run", "outcome": "error"}]
+    assert any('"type": "error"' in line for line in fake.wfile.written)
+
+    # 3) 真异常 + 连接已断：报错事件发送失败不吞审计、不再抛
+    fake, captured = _make(OSError("连接已死"))
+    Handler._sse(fake, "boom", runner, audit_action="web.run", audit_resource="stage:boom")
+    assert captured == [{"action": "web.run", "outcome": "error"}]

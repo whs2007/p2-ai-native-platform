@@ -748,14 +748,20 @@ class Handler(BaseHTTPRequestHandler):
         try:
             for event in runner(self.settings, command_line):
                 send(event)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
+            # BrokenPipe / Reset / Aborted 都是客户端断开：Windows 上常抛
+            # ConnectionAbortedError，此前只接了前两种，断连会被误记成
+            # outcome="error" 污染审计，且 except 里再 send 会二次炸。
             outcome = "aborted"
             return
         except Exception as exc:
             outcome = "error"
             error_text = f"{type(exc).__name__}: {exc}"
             log.exception("run failed")
-            send({"type": "error", "message": error_text})
+            try:  # 连接可能已断：报错事件发不出去就放弃，别再炸一轮
+                send({"type": "error", "message": error_text})
+            except OSError:
+                pass
         finally:
             if audit_action:
                 self._audit_result(

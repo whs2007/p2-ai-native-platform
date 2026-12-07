@@ -7,6 +7,11 @@
 
 ### 修复
 
+- **Windows 断连被误记成 error 进审计** `web.Handler._sse`：
+  客户端断开常抛 `ConnectionAbortedError`（Windows 形态），此前只接
+  `BrokenPipeError`/`ConnectionResetError`，断连落进通用 except 被记成
+  `outcome="error"`，且 except 里再发错误事件会对死连接二次抛错。
+  改为统一接 `ConnectionError`，错误事件发送失败时放弃但不丢审计。
 - **令牌不回显补上回归锁**：矩阵 #31「auth issue 打印 token」记的是声明保留，
   代码其实已默认不回显（落盘 0600 + 提示 `--show-token`），但这条行为没有测试保护。
   新增 `tests/unit/test_auth_issue_cli.py` 走真实 CLI，断言默认无明文、文件含 token、
