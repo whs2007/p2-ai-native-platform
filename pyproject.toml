@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "specflow"
-version = "3.3.0"
+version = "3.4.0"
 description = "Spec-driven agentic software engineering pipeline: 9 stage commands, 4 hooks, multi-role TDD"
 readme = "README.md"
 requires-python = ">=3.11"
