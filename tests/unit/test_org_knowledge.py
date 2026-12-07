@@ -117,6 +117,24 @@ def test_export_bundle_digest_covers_the_written_bytes(tmp_path) -> None:
     assert info["sha256"] == hashlib.sha256(bundle.read_bytes()).hexdigest()[:16]
 
 
+def test_corrupt_jsonl_lines_are_counted_not_silently_swallowed(tmp_path) -> None:
+    """损坏行不能拖垮读取，但必须在 summary 里留痕——「少了一条」与「本来就没有」是两件事。"""
+    store = OrgStore(tmp_path / "org", enabled=True)
+    store.publish(project="repo-a", requirement="REQ-1", rules=[{"id": "R-01", "text": "必须写回归测试"}])
+    with store.rules_path.open("a", encoding="utf-8") as f:
+        f.write("{这不是合法 JSON\n")
+        f.write('["是数组不是对象"]\n')
+
+    rules = store.rules()
+    assert len(rules) == 1  # 坏行不拖垮正常读取
+
+    report = store.summary()["corrupt_lines"]
+    assert report == {"rules.jsonl": 2}
+
+    clean = OrgStore(tmp_path / "org2", enabled=True)
+    assert clean.summary()["corrupt_lines"] == {}
+
+
 def test_publish_releases_lock_when_index_write_fails(tmp_path, monkeypatch) -> None:
     """发布中途写盘失败必须释放锁，否则后续发布要白等 5 秒陈旧清理。"""
     from specflow import org_knowledge

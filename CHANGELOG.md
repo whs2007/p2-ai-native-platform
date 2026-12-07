@@ -24,6 +24,10 @@
   `except OSError: continue` 让清单声称「这就是全部源码」而实际少了文件，
   审计据此判断产物完整性时会漏。改为记入 `unreadable` 字段
   （写进 `manifest.json`，并在流水线步骤 detail 里明示）。
+- **组织库 JSONL 损坏行被无声跳过** `OrgStore._read_lines`：
+  非法 JSON / 非 JSON 对象的行直接 `continue`，审计场景下「库里少了一条」
+  与「本来就没有」无法区分。读取仍容错不中断，但日志留痕
+  （文件名 + 行号），并在 `summary()` 新增 `corrupt_lines` 计数让调用方可见。
 - **浏览器断开 SSE 后阶段命令仍在后台跑完** `web.run_stage_events`：
   `finally` 只关 stdout，子进程没有任何人收，会继续跑完并占着仓库锁与产物目录，
   而控制台已经显示「已断开」。改为只在**没读完** stdout 时 `kill` + `wait`，

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -29,6 +30,8 @@ from specflow.errors import SpecflowError
 from specflow.util import atomic_write_text, now_iso
 
 __all__ = ["ConcurrentPublish", "OrgStore", "default_root", "normalize_rule"]
+
+log = logging.getLogger(__name__)
 
 
 class ConcurrentPublish(SpecflowError):
@@ -110,16 +113,40 @@ class OrgStore:
         if not path.is_file():
             return []
         result: list[dict[str, Any]] = []
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        for lineno, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if not line.strip():
                 continue
             try:
                 item = json.loads(line)
             except ValueError:
+                # 坏行不能拖垮整个库，但也不能无声跳过：审计场景下「少了一条」
+                # 与「本来就没有」是两件事，日志里必须留痕（summary 另有计数）。
+                log.warning("组织库记录不是合法 JSON，已跳过：%s:%d", path.name, lineno)
                 continue
             if isinstance(item, dict):
                 result.append(item)
+            else:
+                log.warning("组织库记录不是 JSON 对象，已跳过：%s:%d", path.name, lineno)
         return result
+
+    def _corrupt_report(self) -> dict[str, int]:
+        """统计各 JSONL 文件的损坏行数；读取时跳过，但不能让调用方看不到。"""
+        report: dict[str, int] = {}
+        for path in (self.rules_path, self.conflicts_path, self.commands_path):
+            if not path.is_file():
+                continue
+            bad = 0
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    if not isinstance(json.loads(line), dict):
+                        bad += 1
+                except ValueError:
+                    bad += 1
+            if bad:
+                report[path.name] = bad
+        return report
 
     def _acquire_publish_lock(self) -> bool:
         """O_EXCL 跨进程互斥；超过 5s 的锁文件视为陈旧并清理。"""
@@ -418,6 +445,7 @@ class OrgStore:
         data.setdefault("schema_version", 2)
         data.setdefault("retracted_count", 0)
         data["root"] = str(self.root)
+        data["corrupt_lines"] = self._corrupt_report()
         return data
 
     def render_context(self, limit: int = 12) -> str:
