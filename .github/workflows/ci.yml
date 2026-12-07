@@ -65,6 +65,13 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: "1.22"
+      - name: Setup Node（S5-on-Node 真跑需要，仅一个矩阵格）
+        # 同上：node/npm 是镜像自带的，钉版本让 tests/e2e/test_node_s5.py
+        # 在 CI 里真跑（Windows 格该用例自行 skip，理由见 ADR-028）。
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Install (dev extras only)
         run: python -m pip install -e ".[dev]" pytest-cov
       - name: Unit / contract / e2e + coverage gate

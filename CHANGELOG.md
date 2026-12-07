@@ -128,6 +128,11 @@ A2 当时把「Go fixture 走完 S5」标成「执行层达成 / 生成层待 li
 - **可复现证据**：`tests/e2e/test_go_s5.py` 真跑 `go test`，两轮收敛（首轮布局串写错 →
   2 条失败回流 → 第二轮 3/3 全绿），并断言失败项用例名来自 `--- FAIL:` 原始输出；
   规则侧另有跨语言边界用例（Go/Node 命名各一条），无 go 工具链的机器 skip，不写假通过。
+- **第三栈 Node**：`fixtures/node-s5` + `tdd-*-node` 三张表，`npm test` 走
+  `node --test --test-reporter=tap`；`parse_generic_output` 新增 TAP `not ok N - <name>`
+  用例名提取（失败项不再只有一句「退出码 1」）。`tests/e2e/test_node_s5.py` 两轮收敛
+  （首轮时区 + 斜杠容错两个 bug → 2 条失败回流）。Windows 上 `npm.cmd` 需 shell 而
+  网关坚持 shell=False，该用例在 Windows skip 并记录为已知边界。
 
 ### 已知边界
 

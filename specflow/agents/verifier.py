@@ -121,6 +121,9 @@ _TAP_COUNTS = {
     "passed": re.compile(r"^#\s*pass\s+(\d+)", re.MULTILINE | re.IGNORECASE),
     "failed": re.compile(r"^#\s*fail\s+(\d+)", re.MULTILINE | re.IGNORECASE),
 }
+#: TAP 的失败行：`not ok 2 - 拒绝非 ISO 格式`。带用例名才能定位到具体断言，
+#: 只给一句「测试失败」等于让人重新跑一遍去猜（Go 栈已经能给出用例名）。
+_TAP_NOT_OK = re.compile(r"^not ok\s+\d+\s*-\s*(.+?)\s*$", re.MULTILINE)
 
 
 def parse_go_test_output(output: str, returncode: int | None = None) -> dict[str, Any]:
@@ -184,6 +187,7 @@ def parse_generic_output(output: str, returncode: int | None = None) -> dict[str
 
     能读到 TAP 风格的 `# pass N` / `# fail N` 就用它计数；读不到就如实把
     total 记 0 —— 宁可承认“不知道跑了几个用例”，也不编一个数字进 tdd-report。
+    失败项优先取 `not ok` 行的用例名；没有名字才退回退出码 + 输出尾部。
     """
     passed_count = 0
     failed_count = 0
@@ -196,14 +200,26 @@ def parse_generic_output(output: str, returncode: int | None = None) -> dict[str
 
     failure_items: list[dict[str, str]] = []
     if returncode not in (0, None):
-        tail = [line.strip() for line in output.strip().splitlines() if line.strip()][-8:]
-        failure_items.append(
-            {
-                "case": "<test>",
-                "error": ("；".join(tail) or f"测试进程退出码 {returncode}")[:500],
-                "action": "查看测试输出定位失败用例后修复",
-            }
-        )
+        # 优先拿 TAP 的 not ok 用例名：失败项要能指到具体断言，而不是一句「退出码 1」。
+        cases = [match.group(1) for match in _TAP_NOT_OK.finditer(output)]
+        if cases:
+            failure_items = [
+                {
+                    "case": name,
+                    "error": f"TAP not ok（进程退出码 {returncode}）",
+                    "action": "按用例名回到测试输出定位失败断言后修复",
+                }
+                for name in cases
+            ]
+        else:
+            tail = [line.strip() for line in output.strip().splitlines() if line.strip()][-8:]
+            failure_items.append(
+                {
+                    "case": "<test>",
+                    "error": ("；".join(tail) or f"测试进程退出码 {returncode}")[:500],
+                    "action": "查看测试输出定位失败用例后修复",
+                }
+            )
     return {
         "passed": bool(returncode == 0),
         "passed_count": passed_count,

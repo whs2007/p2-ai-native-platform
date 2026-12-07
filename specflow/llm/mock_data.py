@@ -664,6 +664,92 @@ _TDD_IMPL_GO_R2: dict[str, Any] = {
 }
 
 # ---------------------------------------------------------------------- #
+# S5 / Node 栈数据集（fixtures/node-s5）：round=1 时区 + 容错两个 bug → round=2 修复
+#
+# 与 Go 同一套机制（stack_scenario 的 -node 后缀）。Node 侧额外验证 TAP 解析：
+# failure_items 的用例名来自 `not ok N - <name>`，不是一句“测试失败”。
+# ---------------------------------------------------------------------- #
+_NODE_TEST_PLAN_DATE = '''\
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { parsePlanDate } from "./plan_date.mjs";
+
+test("解析合法 ISO 日期", () => {
+  const got = parsePlanDate("2026-11-01");
+  assert.equal(got.toISOString().slice(0, 10), "2026-11-01");
+});
+
+test("拒绝空白字符串", () => {
+  assert.throws(() => parsePlanDate("   "));
+});
+
+test("拒绝非 ISO 格式", () => {
+  assert.throws(() => parsePlanDate("2026/11/01"));
+});
+'''
+
+_NODE_IMPL_BUGGY = '''\
+// round=1 首轮实现：两个 bug —— 把斜杠当分隔符“顺手容错”，且按本地时区构造日期。
+export function parsePlanDate(raw) {
+  const normalized = String(raw).replace(/\\//g, "-").trim();
+  if (!normalized) {
+    throw new Error("plan_date 为空");
+  }
+  const [year, month, day] = normalized.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+'''
+
+_NODE_IMPL_FIXED = '''\
+const ISO_DATE = /^(\\d{4})-(\\d{2})-(\\d{2})$/;
+
+// round=2 修复：只接受严格 YYYY-MM-DD，并以 UTC 零点返回（避免本地时区把日期算前一天）。
+export function parsePlanDate(raw) {
+  const value = String(raw).trim();
+  if (!value) {
+    throw new Error("plan_date 为空");
+  }
+  const matched = ISO_DATE.exec(value);
+  if (!matched) {
+    throw new Error(`plan_date 不是合法 ISO 日期: ${value}`);
+  }
+  const [, year, month, day] = matched.map(Number);
+  return new Date(Date.UTC(year, month - 1, day));
+}
+'''
+
+_TDD_PLAN_NODE: dict[str, Any] = {
+    "steps": [
+        {
+            "n": 1,
+            "goal": "先写 plan.test.mjs：合法 ISO、空白字符串、斜杠格式三类用例",
+            "files": ["plan.test.mjs"],
+            "verify": "npm test 首轮应看到两条 not ok",
+        },
+        {
+            "n": 2,
+            "goal": "新增 plan_date.mjs 实现 parsePlanDate（严格 ISO + UTC 零点）",
+            "files": ["plan_date.mjs"],
+            "verify": "npm test 三条用例全绿",
+        },
+    ]
+}
+
+_TDD_TESTS_NODE: dict[str, Any] = {
+    "files": [{"path": "plan.test.mjs", "content": _NODE_TEST_PLAN_DATE}],
+    "cases": 3,
+}
+
+_TDD_IMPL_NODE_R1: dict[str, Any] = {
+    "files": [{"path": "plan_date.mjs", "content": _NODE_IMPL_BUGGY}],
+}
+
+_TDD_IMPL_NODE_R2: dict[str, Any] = {
+    "files": [{"path": "plan_date.mjs", "content": _NODE_IMPL_FIXED}],
+}
+
+# ---------------------------------------------------------------------- #
 # 总表：key 为 "default" 或轮次整数（int 键仅用于需要多轮区分的 scenario）
 # ---------------------------------------------------------------------- #
 RESPONSES: dict[str, dict[Any, dict[str, Any]]] = {
@@ -680,6 +766,10 @@ RESPONSES: dict[str, dict[Any, dict[str, Any]]] = {
     "tdd-plan-go": {"default": _TDD_PLAN_GO},
     "tdd-tests-go": {"default": _TDD_TESTS_GO},
     "tdd-impl-go": {"default": _TDD_IMPL_GO_R2, 1: _TDD_IMPL_GO_R1, 2: _TDD_IMPL_GO_R2},
+    # Node 栈：同上，round=1 是时区与格式容错两个 bug
+    "tdd-plan-node": {"default": _TDD_PLAN_NODE},
+    "tdd-tests-node": {"default": _TDD_TESTS_NODE},
+    "tdd-impl-node": {"default": _TDD_IMPL_NODE_R2, 1: _TDD_IMPL_NODE_R1, 2: _TDD_IMPL_NODE_R2},
 }
 
 __all__ = [

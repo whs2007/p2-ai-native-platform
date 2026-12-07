@@ -82,3 +82,6 @@ deploy/data/
 
 # 本地工具链（便携版 Go 等，不入库）
 .tools/
+
+# Node fixture 安装产物（本地跑 npm test 时可能生成，不入库）
+node_modules/
