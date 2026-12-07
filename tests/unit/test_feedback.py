@@ -224,3 +224,58 @@ def test_backup_path_optional(tmp_path: Path) -> None:
     result = apply_rules(agents, PROPOSALS, owner="tester", source_req="visit-import")
     assert result["appended"] == 2
     assert not (tmp_path / "backup").exists()
+
+
+def test_source_annotation_baked_into_proposal_text_is_stripped(tmp_path: Path) -> None:
+    """渲染层往候选行尾拼的「（来源：…）」是给人看的标注，不能当正文回灌。
+
+    此前原样进 §2、再被 _added_rule_texts 原样提取发布到组织库：正文层层
+    叠加标注，且与组织库原规则去重失败（文本不同 → 新 content_hash），
+    跨项目复用一轮脏一轮。
+    """
+    agents = write_agents(tmp_path)
+    annotated = {
+        "id": "R-07",
+        "text": "新增接口必须提供 400/409 两种失败用例（来源：visit-import / 需求 visit-import）",
+        "source": "REQ-02",
+        "criteria": "接口测试缺少失败用例",
+        "counterexample": "只测 200",
+    }
+    result = apply_rules(agents, [annotated], owner="tester", source_req="visit-import")
+    assert result["added"] == ["R-07"]
+    text = agents.read_text(encoding="utf-8")
+    assert "- R-07 新增接口必须提供 400/409 两种失败用例" in text
+    assert (
+        "（来源：visit-import / 需求 visit-import）"
+        not in text.split("## 2. 工程规则")[1].split("## 3. 流程规则")[0]
+    )
+
+
+def test_annotated_duplicate_of_clean_rule_is_still_detected(tmp_path: Path) -> None:
+    """带标注的候选与干净正文语义相同 → 仍应判重，而不是当新规则入库。"""
+    agents = write_agents(tmp_path)
+    annotated_duplicate = {
+        "id": "R-07",
+        "text": "不引入新依赖，除非在 `design.md` 选型表中列出理由（来源：visit-import / 需求 visit-import）",
+    }
+    result = apply_rules(agents, [annotated_duplicate], owner="tester", source_req="visit-import")
+    assert result["added"] == []
+    assert result["skipped_duplicate"] == ["R-07"]
+
+
+def test_added_rule_texts_strips_annotations_and_dedupes_by_id() -> None:
+    """提取发布正文时剥标注；同一 id 在 §2 与 §6 同时出现只认首处（§2）。"""
+    from specflow.engine.actions import _added_rule_texts
+
+    agents_text = """## 2. 工程规则（每条都必须可判定）
+- R-01 新增函数必须有类型标注
+
+## 6. 组织级复用规则（跨项目）
+- R-01 新增函数必须有类型标注 （来源：visit-import / 需求 visit-import）
+- R-02 逐行导入前先把所有字段 strip（来源：visit-import / 需求 visit-import） （来源：metrics-demo / 需求 metrics-demo）
+"""
+    result = _added_rule_texts(agents_text, ["R-01", "R-02"])
+    assert result == [
+        {"id": "R-01", "text": "新增函数必须有类型标注"},
+        {"id": "R-02", "text": "逐行导入前先把所有字段 strip"},
+    ]

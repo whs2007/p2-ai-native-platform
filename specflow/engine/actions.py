@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from specflow.artifacts import schema as artifact_schema
-from specflow.artifacts.feedback import apply_rules
+from specflow.artifacts.feedback import apply_rules, strip_source_annotations
 from specflow.artifacts.store import ArtifactStore
 from specflow.config import Settings
 from specflow.engine.state import StateStore
@@ -298,13 +298,19 @@ def _agents_md_action(settings: Settings, *, action: str, by: str, note: str | N
 
 
 def _added_rule_texts(agents_text: str, ids: list[str]) -> list[dict[str, str]]:
-    """从更新后的 AGENTS.md 提取本次真正写入的规则，避免把未批准的候选发布出去。"""
+    """从更新后的 AGENTS.md 提取本次真正写入的规则，避免把未批准的候选发布出去。
+
+    按 id 去重只取首处（§2 在前）：§6 的组织注入行与 §2 规则同 id 时，
+    只认 §2 那条；来源标注（渲染层拼进行尾的）剥掉后再发布，否则组织库
+    的正文会带着「（来源：…）」层层叠加，且与原规则去重失败。
+    """
     wanted = {str(item) for item in ids}
-    return [
-        {"id": match.group(1), "text": match.group(2).strip()}
-        for match in _RULE_LINE_RE.finditer(agents_text or "")
-        if match.group(1) in wanted
-    ]
+    found: dict[str, dict[str, str]] = {}
+    for match in _RULE_LINE_RE.finditer(agents_text or ""):
+        rule_id = match.group(1)
+        if rule_id in wanted and rule_id not in found:
+            found[rule_id] = {"id": rule_id, "text": strip_source_annotations(match.group(2))}
+    return list(found.values())
 
 
 def _parse_version(text: str) -> str:

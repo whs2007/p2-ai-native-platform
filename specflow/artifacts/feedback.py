@@ -31,6 +31,15 @@ _ANY_SECTION_RE = re.compile(r"^##\s")
 _RULE_LINE_RE = re.compile(r"^-\s*(R-\d+)\s+(.*)$")
 _RULE_ID_RE = re.compile(r"^R-(\d+)$")
 _NOISE_RE = re.compile(r"[\s，。；、：:;,.!?！？（）()\[\]【】\"'`*_\-]+")
+# 渲染层（indexer/org 注入）会往规则行尾拼「（来源：…）」标注供人看；
+# 候选文本若原样回灌，标注会变成正文的一部分，组织库再发布时层层叠加
+# 且与原规则去重失败。进入 §2 / 组织库前一律剥掉。
+_SOURCE_ANNOTATION_RE = re.compile(r"（来源：[^（）]*）")
+
+
+def strip_source_annotations(text: str) -> str:
+    """去掉规则文本里被渲染层拼进正文的「（来源：…）」标注（可叠多层）。"""
+    return _SOURCE_ANNOTATION_RE.sub("", text).strip()
 
 
 # ---------------------------------------------------------------------- #
@@ -72,7 +81,7 @@ def apply_rules(
     for proposal in proposals:
         if not isinstance(proposal, dict):
             continue
-        text = str(proposal.get("text") or "").strip()
+        text = strip_source_annotations(str(proposal.get("text") or ""))
         if not text:
             continue
         proposal_id = str(proposal.get("id") or "").strip()
