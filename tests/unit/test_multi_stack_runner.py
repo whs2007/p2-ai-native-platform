@@ -105,3 +105,19 @@ def test_as_dict_shape(tmp_path: Path) -> None:
     data = TestRunner().as_dict(outcome)
     assert set(data) == {"stack", "status", "detail", "output", "returncode", "container"}
     assert data["status"] == "passed"
+
+
+@pytest.mark.parametrize(
+    ("fixture", "expected"),
+    (("go-s5", "go"), ("node-s5", "node"), ("python-s5", "python"), ("go-service", "go")),
+)
+def test_s5_fixtures_detect_expected_stack(fixture: str, expected: str) -> None:
+    """S5 夹具的栈识别必须与目录名一致。
+
+    为什么单独钉一条：live 实测和 e2e 都以这些夹具为前提。若某个夹具不小心
+    混进了别的栈的清单（例如 python-s5 里落一个 go.mod），S5 会「跑通了但跑的
+    是另一套命令」——结果看起来成功，实际测的不是目标栈。
+    """
+    root = Path(__file__).resolve().parents[2] / "fixtures" / fixture
+    assert root.is_dir(), f"夹具不存在：{root}"
+    assert TestRunner().detect(root).name == expected

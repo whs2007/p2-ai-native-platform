@@ -231,3 +231,34 @@ def test_inject_report_script_exists_and_writes_report(tmp_path: Path) -> None:
     assert script.is_file()
     text = script.read_text(encoding="utf-8")
     assert ("inject-report.json" in text and "SPECFLOW_PROMPT_BUDGET" in text) or "budget" in text
+
+
+def test_command_baseline_ruff_targets_follow_real_dirs(tmp_path: Path) -> None:
+    """ruff/compileall 的路径必须来自真实目录。
+
+    命令基线会整段回灌进 AGENTS.md §4，写死 `ruff check src tests` 在扁平布局仓库
+    （没有 src/ 或 tests/）上是一条必红命令——等于教后续 Agent 每次都跑错。
+    """
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n", encoding="utf-8")
+    _py(tmp_path / "app.py", "x = 1\n")
+
+    flat = make_runner(tmp_path)._command_baseline(tmp_path, "Python", "pip", "python -m pytest -q")
+    lint = next(c["command"] for c in flat if c["purpose"] == "Lint")
+    assert lint == "ruff check ."
+
+    (tmp_path / "tests").mkdir()
+    only_tests = make_runner(tmp_path)._command_baseline(tmp_path, "Python", "pip", "python -m pytest -q")
+    assert next(c["command"] for c in only_tests if c["purpose"] == "Lint") == "ruff check tests"
+
+    (tmp_path / "src").mkdir()
+    both = make_runner(tmp_path)._command_baseline(tmp_path, "Python", "pip", "python -m pytest -q")
+    assert next(c["command"] for c in both if c["purpose"] == "Lint") == "ruff check src tests"
+
+
+def test_compileall_target_avoids_missing_src(tmp_path: Path) -> None:
+    """无 ruff 且无 src/ 时，compileall 不能指向不存在的目录。"""
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n", encoding="utf-8")
+    _py(tmp_path / "main.py", "print(1)\n")
+    commands = make_runner(tmp_path)._command_baseline(tmp_path, "Python", "pip", "python -m pytest -q")
+    compile_row = next(c for c in commands if c["purpose"] == "语法编译检查")
+    assert compile_row["command"] == "python -m compileall -q ."

@@ -76,8 +76,9 @@ jobs:
         run: python -m pip install -e ".[dev]" pytest-cov
       - name: Unit / contract / e2e + coverage gate
         id: pytest
-        # 覆盖率门槛：实测基线 72%（unit + contract，branch 口径），先卡 70 防回退，
-        # B2 补齐后抬到 75。门槛的意义是能红——跌破即失败，而不是只打印一行数字。
+        # 覆盖率门槛：实测 78%（branch 口径，10708 语句 / 3174 分支；本机三段合计，
+        # CI 全量同一命令），卡 75 留 3 点余量防抖动。门槛的意义是能红——跌破即失败，
+        # 而不是只打印一行数字。
         shell: bash
         run: |
           set -o pipefail

@@ -831,9 +831,15 @@ class StageRunner:
         if not has_ruff and (root / "pyproject.toml").exists():
             has_ruff = "ruff" in _read_capped(root / "pyproject.toml", _AST_CAP_BYTES)
         if has_ruff:
-            commands.append({"purpose": "Lint", "command": "ruff check src tests"})
+            # 路径必须按仓库里**真实存在**的目录给。曾经固定写死 `ruff check src tests`，
+            # 在无 src/ 或 tests/ 的仓库（扁平布局、纯脚本仓库）上直接报「路径不存在」——
+            # 命令基线是回灌进 AGENTS.md §4 的，写错等于教后续所有 Agent 跑一条必红的命令。
+            targets = [name for name in ("src", "tests") if (root / name).is_dir()]
+            commands.append({"purpose": "Lint", "command": "ruff check " + (" ".join(targets) or ".")})
         elif language == "Python":
-            commands.append({"purpose": "语法编译检查", "command": "python -m compileall -q src"})
+            # 同一个坑：compileall 指到不存在的 src/ 只会报错，退回当前目录。
+            target = "src" if (root / "src").is_dir() else "."
+            commands.append({"purpose": "语法编译检查", "command": f"python -m compileall -q {target}"})
         return commands
 
     def _render_profile(self, profile: Mapping[str, Any]) -> str:
