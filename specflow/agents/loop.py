@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from collections.abc import Iterable, Mapping
@@ -167,6 +168,9 @@ class TDDRunner:
         last_result: dict[str, Any] | None = None
         verdict = "needs_human"
         round_no = 0
+        #: 上一轮的「进展签名」：失败用例 + 写出的实现内容摘要（拦下时为规则+原因）。
+        #: 两轮完全一致 = 这一轮没带来任何新信息，继续跑只是烧 token。
+        previous_progress: tuple[str, ...] | None = None
 
         for round_no in range(1, limit + 1):
             ctx = AgentContext(
@@ -210,9 +214,23 @@ class TDDRunner:
                 # 以及 patch 的 hunk 上下文对不上——原实现都直接冒泡崩掉整次 /add。
                 # 越界提示必须和「上一轮真正红的用例」一起回流：只给一句「你越界了」，
                 # 下一轮模型不知道该改什么，就会原地重复同一个动作（live 实测真这样转了两轮）。
-                failure_items = _merge_scope_failure(
-                    failure_items, _scope_failure(str(exc), role="test_writer")
-                )
+                blocked = _scope_failure(str(exc), role="test_writer")
+                failure_items = _merge_scope_failure(failure_items, blocked)
+                key = ("blocked", blocked["case"], blocked["error"])
+                if previous_progress is not None and key == previous_progress:
+                    # 连续两轮被同一条规则以同一个原因拦下：再跑一轮也还是这个结果。
+                    self._emit(
+                        events,
+                        round_no=round_no,
+                        role="loop",
+                        event="no_progress",
+                        rounds=round_no,
+                        failure_items=[blocked["case"]],
+                    )
+                    if self.state_store is not None:
+                        self.state_store.set_needs_human(True)
+                    break
+                previous_progress = key
                 self._emit(
                     events,
                     round_no=round_no,
@@ -240,7 +258,22 @@ class TDDRunner:
                 impl_result = self.executor.apply(ctx)
                 impl_paths = self.executor.write(ctx, impl_result)
             except GateBlocked as exc:
-                failure_items = _merge_scope_failure(failure_items, _scope_failure(str(exc), role="executor"))
+                blocked = _scope_failure(str(exc), role="executor")
+                failure_items = _merge_scope_failure(failure_items, blocked)
+                key = ("blocked", blocked["case"], blocked["error"])
+                if previous_progress is not None and key == previous_progress:
+                    self._emit(
+                        events,
+                        round_no=round_no,
+                        role="loop",
+                        event="no_progress",
+                        rounds=round_no,
+                        failure_items=[blocked["case"]],
+                    )
+                    if self.state_store is not None:
+                        self.state_store.set_needs_human(True)
+                    break
+                previous_progress = key
                 self._emit(
                     events,
                     round_no=round_no,
@@ -305,6 +338,23 @@ class TDDRunner:
                 failure_items = []
                 break
             failure_items = list(last_result.get("failure_items") or [])
+            cases = tuple(sorted(str(item.get("case", "")) for item in failure_items))
+            signature = ("fail", *cases, _files_digest(impl_paths)) if cases else ()
+            if previous_progress is not None and signature and signature == previous_progress:
+                # 失败集一字不变：模型这一轮既没修好也没改坏，第 3 轮大概率还是同一个结果。
+                # 实测过一次：3 轮都红在同 5 条用例上，白烧一轮完整 LLM 调用。
+                self._emit(
+                    events,
+                    round_no=round_no,
+                    role="loop",
+                    event="no_progress",
+                    rounds=round_no,
+                    failure_items=list(cases),
+                )
+                if self.state_store is not None:
+                    self.state_store.set_needs_human(True)
+                break
+            previous_progress = signature
         else:
             verdict = "needs_human"
             self._emit(
@@ -437,3 +487,20 @@ def _merge_scope_failure(previous: list[dict[str, Any]], scope_item: dict[str, s
     """越界项置顶 + 保留上一轮真实失败项（同名 scope 项去重，避免逐轮堆积）。"""
     kept = [item for item in previous if item.get("case") != scope_item["case"]]
     return [scope_item, *kept]
+
+
+def _files_digest(paths: list[Path]) -> str:
+    """实现文件内容的短摘要：用来区分「失败集相同但实现改了」与「原样重放」。
+
+    只看失败用例名会误判：模型每轮可能写不同的实现、红在同几条用例上——那是有进展的，
+    提前停就把可能成功的第 3 轮砍掉了。摘要相同才算真的没变化。
+    """
+    if not paths:
+        return ""
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        try:
+            digest.update(Path(path).read_bytes())
+        except OSError:
+            digest.update(b"?")
+    return digest.hexdigest()[:16]

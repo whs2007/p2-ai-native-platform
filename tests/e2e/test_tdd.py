@@ -233,11 +233,98 @@ def test_scope_block_is_a_failure_item_not_a_crash(repo: Path, settings):
 
     assert outcome.verdict == "needs_human"
     assert outcome.rounds == 2
-    # failure_items 保持「最后一轮的失败项」语义（与 verifier 一致），事件流里两轮都留痕
+    # failure_items 保持「最后一轮的失败项」语义（与 verifier 一致）
     cases = [item["case"] for item in outcome.failure_items]
     assert cases == ["<scope:executor>"]
-    # 事件流里也留痕，而不是只在返回值里
+    # 第 1 轮被拦（scope_blocked）；第 2 轮同一原因再拦 → 判无进展提前收口（no_progress），
+    # 不再烧第 3 轮
     blocked = [event for event in outcome.events if event["event"] == "scope_blocked"]
-    assert len(blocked) == 2 and "C-03" in blocked[0]["reason"]
+    assert len(blocked) == 1 and "C-03" in blocked[0]["reason"]
+    assert "no_progress" in [event["event"] for event in outcome.events]
     # 测试文件没被改写
     assert (repo / "tests" / "test_importer.py").exists()
+
+
+def test_no_progress_stops_before_burning_the_last_round(repo: Path, settings):
+    """失败集两轮完全相同时提前收口，不烧掉最后一轮 LLM 调用。
+
+    真踩过：3 轮都红在同 5 条用例上，第 3 轮的输入与第 2 轮一模一样，结果也一模一样。
+    早停的语义是「本轮没带来任何新信息」——不是「失败了就停」。
+    """
+    import copy
+
+    from specflow.llm import mock_data
+
+    responses = copy.deepcopy(mock_data.RESPONSES)
+    # 每轮都给同一份测试与同一份「坏的」实现：失败集逐轮完全一致
+    responses["tdd-tests"] = {"default": copy.deepcopy(mock_data.RESPONSES["tdd-tests"][2])}
+    responses["tdd-impl"] = {"default": copy.deepcopy(mock_data.RESPONSES["tdd-impl"][1])}
+    settings.ensure_spec_dirs()
+    runner = TDDRunner(settings, None, None, MockLLM(responses=responses), None)
+
+    outcome = runner.run_task(T1_TASK, max_rounds=3)
+
+    assert outcome.verdict == "needs_human"
+    # 第 1 轮拿基线，第 2 轮发现与第 1 轮同 → 停，不再跑第 3 轮
+    assert outcome.rounds == 2
+    events = [event["event"] for event in outcome.events]
+    assert "no_progress" in events
+    assert events.count("fail") == 2
+
+
+def test_same_failures_with_different_impl_do_not_stop_early(repo: Path, settings):
+    """失败用例相同、但实现每轮不同 → 不算「无进展」，必须跑满轮次。
+
+    这是早停的边界：只看失败用例名会误杀「换了一种写法，红在同几条断言上」的真实尝试。
+    签名里带了实现内容摘要，正是为了区分这两种情况。
+    """
+    import copy
+
+    from specflow.llm import mock_data
+
+    tests = {
+        "files": [
+            {
+                "path": "tests/test_importer.py",
+                "content": (
+                    "import pytest\n"
+                    "from visit_plan.importer import import_plans\n\n"
+                    "def test_a():\n    with pytest.raises(ValueError):\n        import_plans('')\n\n"
+                    "def test_b():\n    with pytest.raises(ValueError):\n        import_plans('   ')\n\n"
+                    "def test_c():\n    with pytest.raises(ValueError):\n        import_plans('x,y')\n"
+                ),
+            }
+        ],
+        "cases": 3,
+    }
+    impls = {
+        1: {
+            "files": [
+                {
+                    "path": "src/visit_plan/importer.py",
+                    "content": "def import_plans(path):\n    raise NotImplementedError\n",
+                }
+            ]
+        },
+        2: {
+            "files": [
+                {"path": "src/visit_plan/importer.py", "content": "def import_plans(path):\n    return []\n"}
+            ]
+        },
+        3: {
+            "files": [
+                {"path": "src/visit_plan/importer.py", "content": "def import_plans(path):\n    return 1\n"}
+            ]
+        },
+    }
+    responses = copy.deepcopy(mock_data.RESPONSES)
+    responses["tdd-tests"] = {"default": tests}
+    responses["tdd-impl"] = impls
+
+    settings.ensure_spec_dirs()
+    runner = TDDRunner(settings, None, None, MockLLM(responses=responses), None)
+    outcome = runner.run_task(T1_TASK, max_rounds=3)
+
+    assert outcome.verdict == "needs_human"
+    assert outcome.rounds == 3, "实现变了就不该早停"
+    assert "no_progress" not in [event["event"] for event in outcome.events]
