@@ -119,3 +119,36 @@ def test_tap_failure_names_are_extracted() -> None:
 
     generic = parse_generic_output("boom\nsegfault\n", 1)
     assert [item["case"] for item in generic["failure_items"]] == ["<test>"]
+
+
+def test_tap_parser_tolerates_indent_and_file_level_lines() -> None:
+    """CI 真红过一次：只认行首的 `not ok` 会在某些 node 版本上丢掉用例名。
+
+    三种形态必须都能拿到用例名：缩进（文件当 subtest 包裹）、
+    文件级汇总行混在中间、同名重复行。文件级行只在没有用例名时才当兜底。
+    """
+    from specflow.agents.verifier import parse_generic_output
+
+    indented = (
+        "TAP version 13\n"
+        "# Subtest: plan.test.mjs\n"
+        "    not ok 1 - 解析合法 ISO 日期\n"
+        "    not ok 2 - 拒绝非 ISO 格式\n"
+        "    # fail 2\n"
+    )
+    assert [i["case"] for i in parse_generic_output(indented, 1)["failure_items"]] == [
+        "解析合法 ISO 日期",
+        "拒绝非 ISO 格式",
+    ]
+
+    mixed = "not ok 1 - 拒绝空白字符串\nnot ok 2 - 拒绝非 ISO 格式\nnot ok 1 - plan.test.mjs\n"
+    assert [i["case"] for i in parse_generic_output(mixed, 1)["failure_items"]] == [
+        "拒绝空白字符串",
+        "拒绝非 ISO 格式",
+    ]
+
+    file_only = "not ok 1 - plan.test.mjs\n"
+    assert [i["case"] for i in parse_generic_output(file_only, 1)["failure_items"]] == ["plan.test.mjs"]
+
+    duplicated = "not ok 1 - 同一条\nnot ok 1 - 同一条\n"
+    assert [i["case"] for i in parse_generic_output(duplicated, 1)["failure_items"]] == ["同一条"]
