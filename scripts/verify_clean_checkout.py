@@ -49,7 +49,7 @@ def tracked_files(root: Path) -> list[str]:
         check=True,
     ).stdout
     names = [item for item in out.decode("utf-8").split("\0") if item]
-    return [name for name in names if not name.split("/")[0] in _NEVER_COPY]
+    return [name for name in names if name.split("/")[0] not in _NEVER_COPY]
 
 
 def copy_worktree(root: Path, dest: Path, names: list[str]) -> int:
