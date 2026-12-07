@@ -23,6 +23,12 @@ pytest 用 `basetemp.mkdir(mode=0o700)`（不带 parents）创建失败 → 497 
     python scripts/verify_clean_checkout.py --keep             # 保留副本便于排查
 
 退出码与 pytest 一致（0 通过 / 非 0 失败），可直接进 CI 或 pre-push。
+
+本机限制（如实说明）
+--------------------
+若宿主把 `tempfile.gettempdir()` 重定向进项目目录、且禁止删除目录（本机就是这样：
+`os.rmdir` 一律 WinError 5），涉及 `rmtree` 的用例在任何位置都跑不了——这时全量仍会红，
+但红的是环境不是代码。用 `--tests`/`-k` 缩小到受影响的目录再跑，或把全量交给 CI。
 """
 
 from __future__ import annotations
