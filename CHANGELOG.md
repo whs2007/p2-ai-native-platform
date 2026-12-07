@@ -196,6 +196,10 @@ live 实测把「模型会不会写代码」这个问题推进到「模型有没
   `tdd-report.md` 附录（`files[]`），`/archive` 据此注入 `actual_files` 并在 §4 首行原样列出
   `实跑写入：…`，模型的 `changes` 降为说明行；旧产物缺字段时显示「未记录」而不是编。
   回归：`tests/unit/test_archive_facts.py`（5 例）+ `tests/e2e/test_local_pipeline.py` 的链路断言。
+- **`/add --all` 有了端到端覆盖**：这条分支（`_run_add` 里 `args.get("all")`）一直没被用例
+  走过——演示和所有用例都用 `--task T1`。新增 `tests/e2e/test_add_all.py`：mock 的 plan-task
+  扩成 4 个任务，断言 4 个任务全跑、轮次取最大（2 而非求和）、通过数求和（28/28）、
+  每个任务都留实跑文件记录；另有「没有 tasks.md 时门控 exit 2」的反向断言。
 
 ### 已知边界
 
