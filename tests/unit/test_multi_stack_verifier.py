@@ -223,3 +223,21 @@ def test_pytest_parser_still_unchanged() -> None:
     assert result["passed_count"] == 1
     assert result["total"] == 2
     assert result["failure_items"][0]["case"] == "tests/test_x.py::test_a"
+
+
+def test_windows_cmd_shim_is_reported_as_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`shutil.which` 解到 .cmd/.bat 时要报「不可直接执行」。
+
+    网关坚持 shell=False（防注入），而 Windows 的 npm/yarn 都是 .cmd。若只判断
+    「which 有没有解到」，就会一路走到执行阶段才抛 WinError 2，看起来像代码崩了。
+    """
+
+    def _which(name: str) -> str:
+        return "C:/Users/demo/node/npm.CMD"
+
+    monkeypatch.setattr("specflow.agents.verifier.shutil.which", _which)
+    stack = TestStack("node", ["npm", "test"], [], [], "package.json")
+    assert Verifier._toolchain_missing(stack) == "npm"
+
+    monkeypatch.setattr("specflow.agents.verifier.shutil.which", lambda name: "/usr/bin/npm")
+    assert Verifier._toolchain_missing(stack) == ""

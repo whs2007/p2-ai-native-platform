@@ -166,6 +166,18 @@ class ExecutionGateway:
                 policy_decision=decision,
                 rule_id=rule_id,
             )
+        except OSError as exc:
+            # 网关的契约是「返回结果」，不是「把异常抛给调用方」。典型场景：Windows 上
+            # npm 只有 npm.CMD，shell=False 时 CreateProcess 起不来，报 WinError 2；
+            # 直接冒泡会让 S5 崩成 traceback，看起来像代码坏了，其实只是环境起不来。
+            return ExecutionResult(
+                command=command,
+                returncode=127,
+                stdout="",
+                stderr=f"无法启动命令（网关未启用 shell）：{exc}",
+                policy_decision=decision,
+                rule_id=rule_id,
+            )
         limit = self.policy.max_output_chars
         return ExecutionResult(
             command=command,

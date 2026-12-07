@@ -101,3 +101,24 @@ def test_container_mode_without_docker_is_denied(tmp_path: Path, monkeypatch: py
 def test_invalid_mode_rejected() -> None:
     with pytest.raises(ValueError):
         ExecutionGateway(ExecutionPolicy(mode="bogus"))
+
+
+def test_gateway_reports_exec_failure_instead_of_raising(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """可执行文件起不来时返回结果（rc=127），不把 OSError 抛给调用方。
+
+    Windows 上 `npm` 只有 `npm.CMD`，shell=False 时 CreateProcess 报 WinError 2。
+    原先直接冒泡，S5 崩成 traceback——看起来像代码坏了，其实只是环境起不来。
+    """
+    import subprocess
+
+    def _boom(*args, **kwargs):
+        raise FileNotFoundError(2, "系统找不到指定的文件。")
+
+    monkeypatch.setattr(subprocess, "run", _boom)
+    gw = ExecutionGateway()
+    result = gw.run(_request([sys.executable, "-c", "pass"], tmp_path))
+    assert result.returncode == 127
+    assert "无法启动命令" in result.stderr
+    assert result.policy_decision == "allow"

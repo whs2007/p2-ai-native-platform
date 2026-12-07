@@ -296,7 +296,15 @@ class Verifier:
         if stack.name == "python" or not stack.test_command:
             return ""
         executable = stack.test_command[0]
-        return "" if shutil.which(executable) else executable
+        found = shutil.which(executable)
+        if not found:
+            return executable
+        # Windows 上 npm/yarn/pnpm 以 `.cmd` 提供，而网关坚持 shell=False（防注入），
+        # CreateProcess 起不来 .cmd/.bat。这里就如实报「不可直接执行」，别等到执行
+        # 阶段才抛 WinError 2——那看起来像代码崩了，实际是环境跑不了。
+        if Path(found).suffix.lower() in {".cmd", ".bat"}:
+            return executable
+        return ""
 
     def command(
         self,
@@ -378,7 +386,10 @@ class Verifier:
                 "failure_items": [
                     {
                         "case": f"<toolchain:{missing}>",
-                        "error": f"目标仓库是 {stack.name} 栈（依据 {stack.evidence}），但 {missing} 不在 PATH",
+                        "error": (
+                            f"目标仓库是 {stack.name} 栈（依据 {stack.evidence}），但 {missing} "
+                            "不在 PATH 或不可直接执行（Windows 的 .cmd/.bat 需要 shell，网关按设计不开）"
+                        ),
                         "action": f"安装 {missing} 工具链后重跑；本轮未执行任何测试，不判定为通过",
                     }
                 ],
