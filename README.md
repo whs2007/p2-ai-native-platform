@@ -270,7 +270,7 @@ p2-ai-native-platform/
 - **平台未接真实企业内网**：`mock`（查表）、`live`（REST + Bearer 契约）、`local`（本机真实执行）、`oss`（真实 GitHub Actions / Issues / OAuth）都不等于真实 docs-shuttle / 企业 CI/CD / SSO 网关。`oss` 的身份是 GitHub OAuth token，不是企业 IdP；真实联调需显式 PAT，本机测试全程 127.0.0.1。见 [docs/18 §6](./docs/18-平台契约与接入指南.md)。
 - **宿主 Hooks 是可选增强**：没有宿主时用 `specflow run` 走同一套引擎（门控/产物/状态一致），只是少了自动注入与自动阻断；协议由 `scripts/hooks_integration_smoke.py` 自动化冒烟，未在真实宿主会话里做长稳回归。
 - **降级态不判门控**：`SKILL.md` 解析失败时 hooks 只做展示并 `gate=skip`（原因写入 meta），硬门控走 `specflow run`；内置降级表与契约的一致性由 `doctor → stage_defs_consistency` 锁定，但双事实源未彻底消除。
-- **OCR 与静态检查边界**：`local` 的 `docs_ocr` 读取图片同名 `.ocr.txt` sidecar，不自带 OCR 引擎；`oss` 档位没有等价能力，直接报 `unsupported`；`agents/static_check.py` 只做 AST 语法与高风险调用检测，不等价完整 ruff/mypy。
+- **OCR 与静态检查边界**：`local` 的 `docs_ocr` 走三级可插拔链——同名 `.ocr.txt` sidecar 优先 → 配置 `SPECFLOW_OCR_CMD` 时调用外部 OCR CLI（如 tesseract）→ 两者都没有则明确 `unsupported`，不猜、不编文本；不内置图像模型（零运行时依赖约束）。`oss` 档位没有等价能力，直接报 `unsupported`；`agents/static_check.py` 只做 AST 语法与高风险调用检测，不等价完整 ruff/mypy。
 - **组织知识库默认关闭**：避免未经显式同意写用户主目录；`SPECFLOW_ORG_ENABLED=1` / `SPECFLOW_ORG_DIR` / `PLATFORM_MODE=local` 任一可开启。
 - **并发**：产物写有 `O_CREAT|O_EXCL` 单文件锁，组织库发布有跨进程 O_EXCL 锁 + CAS 版本校验；仍不做多人权限体系与分支冲突自动合并。
 - **企业级配置档边界**：RBAC 是本地策略、幂等是调用级、软超时不强杀子进程、审计链能检测篡改但不能阻止有写权限的人整体重建。

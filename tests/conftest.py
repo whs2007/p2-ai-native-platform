@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -62,8 +63,12 @@ def pytest_configure(config: pytest.Config) -> None:
     """
     if getattr(config.option, "basetemp", None):
         return
-    base = PLATFORM_ROOT / ".pytest-tmp" / f"p{os.getpid()}"
-    base.mkdir(parents=True, exist_ok=True)
+    # 后缀带单调时间戳：上次跑挂了会留下同名 PID 目录，PID 被复用时 pytest
+    # 启动清理旧目录可能撞上 safe-delete 拦截，直接换一个全新目录绕开。
+    # 不预建目录：pytest 发现 basetemp 已存在会先 rmtree，沙箱里 trash 失败会
+    # 让所有 tmp_path 用例在 setup 阶段报错；不存在时它自己创建，跳过清理。
+    suffix = f"p{os.getpid()}-{int(time.time() * 1000) % 10_000_000}"
+    base = PLATFORM_ROOT / ".pytest-tmp" / suffix
     config.option.basetemp = str(base)
 
 

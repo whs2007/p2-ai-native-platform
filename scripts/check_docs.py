@@ -138,6 +138,33 @@ def check_release_version() -> list[str]:
     return []
 
 
+#: 正文里对 ADR 篇数的自然语言声明，如「28 篇 ADR」「28 篇架构决策记录」「28 篇决策」。
+#: 原项目踩过的坑：README 一处写 20 篇、另一处写 21 篇，索引里其实是 21 篇；
+#: 链接与索引都对得上，只有人读的散文数字漂了，所以这里单列一条检查。
+ADR_COUNT_RE = re.compile(r"(\d+)\s*篇\s*(?:ADR|架构决策记录|决策)")
+
+
+def check_adr_count_claims(root: Path | None = None) -> list[str]:
+    """正文里写的 ADR 篇数必须等于磁盘上的实际篇数（索引 README 除外）。"""
+    base = Path(root) if root is not None else REPO_ROOT
+    adr_dir = base / "docs" / "adr"
+    if not adr_dir.is_dir():
+        return []
+    actual = len([p for p in adr_dir.iterdir() if ADR_FILE_RE.match(p.name)])
+    problems: list[str] = []
+    targets = [base / "README.md", *(sorted((base / "docs").glob("*.md")))]
+    for path in targets:
+        if not path.is_file():
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for match in ADR_COUNT_RE.finditer(line):
+                claimed = int(match.group(1))
+                if claimed != actual:
+                    rel = path.relative_to(base).as_posix()
+                    problems.append(f"{rel}:{lineno} 写「{match.group(0)}」，实际 {actual} 篇 ADR")
+    return problems
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="校验文档链接与 ADR 索引一致性")
     parser.add_argument("--verbose", action="store_true", help="打印每条被检查的链接")
@@ -148,6 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     problems += check_links(args.verbose)
     problems += check_adr_index()
     problems += check_adr_numbering()
+    problems += check_adr_count_claims()
     if args.release:
         problems += check_release_version()
 
