@@ -247,6 +247,12 @@ live 实测把「模型会不会写代码」这个问题推进到「模型有没
   `docker compose config` schema、结构与接收器冒烟三层证据在，但**隔离效果未实跑**，报告里写 `unverified`。
 - **真实 OIDC 登录**：RFC 8628 设备流已实现且有单测（`auth oidc-login`），端到端仍需用户自备 IdP
   client_id；真宿主 S1–S7 的实跑证据同样受外部凭证阻塞。
+- **跨模型可用性未验证（同日实测，结论为负）**：所有 live 证据都是 qwen-plus 单模型单次。
+  换模型跑同一条探针：qwen-turbo 撞账号级 429（`limit_requests`），qwen-max 把
+  `steps[].files` 写成字符串、纠错重试后仍不符合 schema，被**精确路径报错拒绝**。
+  两个替代模型都没产出可用结果——所以「支持任意 OpenAI 兼容模型」这句不写进 README。
+  这次唯一的正面收获是：守门在非遵从模型上确实会红，没把字符串当数组混过去
+  （`docs/evidence/live-cross-model.json`）。
 
 ## [3.3.0] - 2026-11-09
 

@@ -1,0 +1,36 @@
+{
+  "title": "跨模型同口径实测（python date 任务）",
+  "date": "2026-12-07",
+  "command": "scripts/live_s5_probe.py --lang python --task date --max-rounds 2 --json <out>",
+  "baseline": {
+    "model": "qwen-plus",
+    "outcome": "passed",
+    "detail": "一轮 4/4，19.82s",
+    "evidence": "docs/evidence/live-s5-python.json"
+  },
+  "attempts": [
+    {
+      "model": "qwen-turbo",
+      "outcome": "blocked",
+      "http_status": 429,
+      "reason": "You have exceeded your current request limit（limit_requests，账号级限流）",
+      "retried_at": "同日第二次尝试，与首次一致",
+      "produced_result": false
+    },
+    {
+      "model": "qwen-max",
+      "outcome": "rejected_by_schema",
+      "reason": "$.steps[0..5].files 类型应为 array，实际 str",
+      "detail": "schema 已随 system 消息下发（含 \"type\": \"array\"），且 LLM_JSON_MODE=1 走 response_format=json_object；纠错重试 1 次后仍为字符串",
+      "produced_result": false
+    }
+  ],
+  "what_this_proves": [
+    "同一条命令换模型时，schema 守门确实会红：qwen-max 把 files 降级成 str，框架以精确 JSON 路径报错并拒绝，没有把字符串当数组混过去（fail-closed 生效）",
+    "跨模型可用性（多模型都能收敛）**仍未验证**：两个替代模型都没产出可用结果，其中一个是外部限流、一个是模型不遵从"
+  ],
+  "not_claimed": [
+    "不声称「支持任意 OpenAI 兼容模型」——目前只有 qwen-plus 单模型单次通过的记录",
+    "不声称 qwen-max 不可用——它只是在这个 schema（嵌套数组字段多）上不遵从；换更简单的输出契约可能通过，未实测"
+  ]
+}
