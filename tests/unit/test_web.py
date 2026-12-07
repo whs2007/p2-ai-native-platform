@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
+import time
 import urllib.request
 from pathlib import Path
 
@@ -365,6 +367,34 @@ def test_run_stage_events_reports_unknown_command(tmp_path):
     events = list(run_stage_events(settings, "/rm -rf /"))
     assert events and events[0]["type"] == "error"
     assert "未知阶段命令" in events[0]["message"]
+
+
+def test_run_stage_events_kills_child_when_consumer_stops_early(tmp_path, monkeypatch):
+    """浏览器断开 SSE 时必须收掉子进程，不能留它在后台跑完。
+
+    此前 finally 只 close stdout，阶段命令会继续跑完并占着仓库锁，
+    而控制台已经显示「已断开」。
+    """
+    import specflow.web as web_mod
+
+    settings = make_settings(tmp_path)
+    marker = tmp_path / "child_finished.txt"
+    script = (
+        "import pathlib,time;"
+        "print('started',flush=True);"
+        "time.sleep(2);"
+        f"pathlib.Path({marker.as_posix()!r}).write_text('done')"
+    )
+    monkeypatch.setattr(web_mod, "build_run_argv", lambda *_args, **_kwargs: [sys.executable, "-c", script])
+
+    events = run_stage_events(settings, "/project-init")
+    assert next(events)["type"] == "start"
+    log_event = next(events)
+    assert log_event["type"] == "log" and "started" in log_event["line"]
+
+    events.close()  # 模拟客户端断开
+    time.sleep(3)
+    assert not marker.exists(), "断开后子进程仍跑完了，说明没被收掉"
 
 
 def test_state_payload_survives_broken_stage_table(tmp_path, monkeypatch):

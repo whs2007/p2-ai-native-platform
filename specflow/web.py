@@ -319,11 +319,19 @@ def run_stage_events(settings: Settings, command_line: str) -> Iterator[dict[str
     )
     if proc.stdout is None:  # pragma: no cover - PIPE 已强制，仅防御
         raise SpecflowError("子进程 stdout 不可用，无法流式输出日志")
+    completed = False
     try:
         for line in proc.stdout:
             yield {"type": "log", "line": line.rstrip("\n")}
+        completed = True
     finally:
         proc.stdout.close()
+        if not completed:
+            # 消费方提前停止（浏览器断开 SSE / 生成器被关闭）时不能留孤儿进程：
+            # 阶段命令会继续在后台跑完，占着仓库锁与产物目录，而控制台已经
+            # 显示「已断开」。只在**没读完**时收掉，正常路径不动 returncode。
+            proc.kill()
+            proc.wait()
     code = proc.wait()
     yield {"type": "done", "code": code}
 

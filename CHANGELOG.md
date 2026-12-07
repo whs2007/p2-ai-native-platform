@@ -24,6 +24,10 @@
   `except OSError: continue` 让清单声称「这就是全部源码」而实际少了文件，
   审计据此判断产物完整性时会漏。改为记入 `unreadable` 字段
   （写进 `manifest.json`，并在流水线步骤 detail 里明示）。
+- **浏览器断开 SSE 后阶段命令仍在后台跑完** `web.run_stage_events`：
+  `finally` 只关 stdout，子进程没有任何人收，会继续跑完并占着仓库锁与产物目录，
+  而控制台已经显示「已断开」。改为只在**没读完** stdout 时 `kill` + `wait`，
+  正常路径不动退出码。
 
 ## [3.4.0] - 2026-12-07
 
