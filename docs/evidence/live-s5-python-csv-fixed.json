@@ -1,0 +1,51 @@
+{
+  "probe": "scripts/live_s5_probe.py --lang python --task csv --max-rounds 3",
+  "purpose": "同模型、同任务、同夹具的三次递进实测：验证「既有契约进上下文」与「GateBlocked 转失败项」两处修复是否真的把大任务从不可收敛变成可收敛",
+  "recorded_at": "2026-12-07T13:04:32+08:00",
+  "llm": {
+    "provider": "阿里云百炼 DashScope（OpenAI 兼容）",
+    "model": "qwen-plus",
+    "mode": "live",
+    "cache": "off"
+  },
+  "fixture": "fixtures/demo-repo（既有工装：import_plans(path: Path) -> list[Plan]，docstring 写明 REQ-01..03）",
+  "task": "T1 实现拜访计划 CSV 导入：表头校验、按 store_code 去重、跳过空行、日期解析；files=[src/visit_plan/importer.py, tests/test_importer.py]，test_first=true",
+  "stages": [
+    {
+      "stage": "before_fix",
+      "verdict": "needs_human",
+      "rounds": 3,
+      "passed": 0,
+      "total": 5,
+      "elapsed_s": 131.31,
+      "evidence": "docs/evidence/live-s5-python-csv.json",
+      "symptom": "5 条用例三轮全红，失败项一字不变；根因是 test 与 impl 各写一套签名（list[list[str]] vs str）"
+    },
+    {
+      "stage": "fix1_existing_files",
+      "verdict": "needs_human",
+      "rounds": 3,
+      "passed": 3,
+      "total": 5,
+      "elapsed_s": 148.74,
+      "symptom": "签名对齐后 3/5 通过，但 executor 连续两轮想改测试（C-03 拦下）后整轮无进展——被拦的提示没有和「真正红的用例」一起回流",
+      "note": "该轮 GateBlocked 直接冒泡，probe 以 traceback 退出（exit 1），不是 needs_human 报告"
+    },
+    {
+      "stage": "fix2_scope_block_as_failure_item",
+      "verdict": "pass",
+      "rounds": 3,
+      "passed": 6,
+      "total": 6,
+      "elapsed_s": 136.57,
+      "rounds_detail": [
+        {"round": 1, "event": "fail", "passed": 3, "total": 5, "failure_items": ["test_import_plans_empty_file", "test_import_plans_missing_header"]},
+        {"round": 2, "event": "scope_blocked", "reason": "GateBlocked：patch 的 5 个 hunk 上下文不匹配（原文第 18 行）"},
+        {"round": 3, "event": "pass", "passed": 6, "total": 6}
+      ],
+      "files": ["src/visit_plan/importer.py", "tests/test_importer.py"]
+    }
+  ],
+  "conclusion": "两处修复各解决一个独立缺陷：existing_files 让模型看到既有签名（0/5 → 3/5）；GateBlocked 转失败项让「补丁不匹配」这种常见失败能进入下一轮（3/5 → 6/6）。第二次的阻塞原因是 patch hunk 上下文不匹配，不是越界——说明兜底覆盖的是整类 GateBlocked，而不只是 C-03。",
+  "boundary": "单模型(qwen-plus)单次；max_rounds=3 恰好用满。跨栈对比仍只用同规模夹具（见 docs/evidence/live-s5-python.json）。"
+}

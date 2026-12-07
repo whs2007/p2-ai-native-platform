@@ -27,6 +27,7 @@ __all__ = [
     "artifact_section",
     "check_scope",
     "ensure_scope",
+    "index_existing_files",
     "normalize_rel_path",
     "stack_payload",
     "stack_scenario",
@@ -50,6 +51,10 @@ class AgentContext:
     plan: dict[str, Any] | None = None
     failure_items: list[dict[str, Any]] = field(default_factory=list)
     round: int = 1
+    # 任务 files[] 里**已经存在**的文件内容（截断）。没有它，模型改既有桩函数时
+    # 看不到原签名与 docstring 约定，test_writer 与 executor 会各写一套契约——
+    # live 实测就是这么红的（import_plans(list) vs import_plans(str)）。
+    existing_files: list[dict[str, str]] = field(default_factory=list)
 
 
 @dataclass
@@ -417,4 +422,41 @@ class BaseAgent:
             "design_brief": ctx.design_brief,
             "domain_rules": ctx.domain_rules,
             "repo_brief": ctx.repo_brief,
+            "existing_files": ctx.existing_files,
         }
+
+
+# ---------------------------------------------------------------------- #
+# 既有文件上下文
+# ---------------------------------------------------------------------- #
+_EXISTING_FILE_LIMITS = {"files": 6, "lines": 120, "chars": 6000}
+
+
+def index_existing_files(project_dir: Path, task: Mapping[str, Any]) -> list[dict[str, str]]:
+    """把任务 files[] 里已存在的文件读成上下文（每个截断，总数有界）。
+
+    为什么必须有：`/add` 常常是**改写既有文件**（桩函数已声明签名、docstring 写着约定），
+    只给一句任务描述时模型会自创接口。live 实测里 test_writer 写
+    ``import_plans(List[List[str]])``、executor 写 ``import_plans(str)``，两条契约对不上，
+    5 条用例三轮全红——不是模型不会写代码，是它没拿到「既有契约」这个事实。
+    """
+    out: list[dict[str, str]] = []
+    for rel in sorted(task_file_set(task)):
+        if len(out) >= _EXISTING_FILE_LIMITS["files"]:
+            break
+        path = Path(project_dir) / rel
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        lines = text.splitlines()
+        kept = lines[: _EXISTING_FILE_LIMITS["lines"]]
+        truncated = len(lines) > len(kept)
+        body = "\n".join(kept)
+        if len(body) > _EXISTING_FILE_LIMITS["chars"]:
+            body = body[: _EXISTING_FILE_LIMITS["chars"]]
+            truncated = True
+        out.append({"path": rel, "content": body, "truncated": "true" if truncated else "false"})
+    return out

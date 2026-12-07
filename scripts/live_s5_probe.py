@@ -39,7 +39,16 @@ from specflow.llm import get_llm  # noqa: E402
 FIXTURES = {
     "go": ROOT / "fixtures" / "go-s5",
     "node": ROOT / "fixtures" / "node-s5",
-    "python": ROOT / "fixtures" / "demo-repo",
+    "python": ROOT / "fixtures" / "python-s5",
+}
+
+# Python 有两个任务变体，差别在**规模**而不在语言：
+# - date：单函数 3 条验收，与 go-s5 / node-s5 同口径（默认）；
+# - csv：demo-repo 的 import_plans，4 个验收点、跨表头/去重/跳过空行/日期解析，
+#   用于回答「多验收点的真实任务能不能在 3 轮内收敛」，不用于跨栈对比。
+PYTHON_FIXTURES = {
+    "date": ROOT / "fixtures" / "python-s5",
+    "csv": ROOT / "fixtures" / "demo-repo",
 }
 
 TASKS: dict[str, dict[str, Any]] = {
@@ -71,7 +80,21 @@ TASKS: dict[str, dict[str, Any]] = {
             "2026/11/01 这类非 ISO 格式抛错",
         ],
     },
-    "python": {
+    "python-date": {
+        "id": "T2",
+        "title": "实现 parse_plan_date",
+        "desc": "把 YYYY-MM-DD 解析成 datetime.date；空白与非 ISO 格式抛 ValueError。",
+        "files": ["src/visit_plan/parse_date.py", "tests/test_parse_date.py"],
+        "test_first": True,
+        "estimate_h": 1.0,
+        "acceptance": [
+            "pytest -q tests/test_parse_date.py 三条用例全绿",
+            'parse_plan_date("2026-11-01") 返回 datetime.date(2026, 11, 1)',
+            "空串与纯空格抛 ValueError",
+            "2026/11/01 这类非 ISO 格式抛 ValueError",
+        ],
+    },
+    "python-csv": {
         "id": "T1",
         "title": "实现拜访计划 CSV 导入",
         "desc": "实现 import_plans：表头校验、按 store_code 去重、跳过空行、日期解析。",
@@ -114,6 +137,11 @@ def _isolate_go_cache(workdir: Path) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="live 模型 S5 多栈实测")
     parser.add_argument("--lang", choices=sorted(FIXTURES), default="go")
+    parser.add_argument(
+        "--task",
+        default="",
+        help="python 栈的任务变体：date（单函数，与 go/node 同口径，默认）/ csv（demo-repo 大任务）",
+    )
     parser.add_argument("--max-rounds", type=int, default=3)
     parser.add_argument("--json", default="", help="报告落盘路径（可选）")
     parser.add_argument("--keep", action="store_true", help="保留临时仓库现场")
@@ -122,15 +150,29 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.lang == "go":
         _ensure_go_on_path()
+
+    fixture = FIXTURES[args.lang]
+    # python 的任务按变体查（`python` 本身没有同名任务键），其余语言一一对应。
+    task = TASKS.get(args.lang)
+    task_variant = args.task
+    if args.lang == "python":
+        variant = args.task or "date"
+        if variant not in PYTHON_FIXTURES:
+            parser.error(f"--task 只能是 {sorted(PYTHON_FIXTURES)}")
+        fixture = PYTHON_FIXTURES[variant]
+        task = TASKS[f"python-{variant}"]
+        task_variant = variant
+    assert task is not None
+
     stamp = time.strftime("%Y%m%d-%H%M%S")
     workdir = (
         Path(args.workdir).expanduser().resolve()
         if args.workdir
-        else ROOT / ".tmp" / f"live-s5-{args.lang}-{stamp}"
+        else ROOT / ".tmp" / f"live-s5-{args.lang}-{task_variant or 'main'}-{stamp}"
     )
     if workdir.exists():
         shutil.rmtree(workdir)
-    shutil.copytree(FIXTURES[args.lang], workdir)
+    shutil.copytree(fixture, workdir)
     if args.lang == "go":
         _isolate_go_cache(workdir)
 
@@ -163,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     started = time.perf_counter()
-    outcome = runner.run_task(TASKS[args.lang], max_rounds=args.max_rounds)
+    outcome = runner.run_task(task, max_rounds=args.max_rounds)
     elapsed = time.perf_counter() - started
 
     written = sorted(
@@ -173,6 +215,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     report = {
         "lang": args.lang,
+        "task": task["title"],
+        "task_variant": task_variant,
         "model": settings.llm_model,
         "verdict": outcome.verdict,
         "rounds": outcome.rounds,

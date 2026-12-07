@@ -1,0 +1,27 @@
+{
+  "probe": "scripts/live_s5_probe.py --lang python --task date --max-rounds 3",
+  "purpose": "S5 生成层在 Python 栈上的同口径对照：与 go-s5/node-s5 同为「单函数 + 3 条验收」，排除任务规模这一变量",
+  "recorded_at": "2026-12-07T12:33:12+08:00",
+  "llm": {
+    "provider": "阿里云百炼 DashScope（OpenAI 兼容）",
+    "model": "qwen-plus",
+    "mode": "live",
+    "cache": "off"
+  },
+  "fixture": "fixtures/python-s5（pyproject 仅 pytest 配置 + src/visit_plan/parse_date.py 待实现）",
+  "task": "T2 实现 parse_plan_date(raw: str) -> datetime.date：YYYY-MM-DD 解析，空白与非 ISO 格式抛 ValueError；files=[src/visit_plan/parse_date.py, tests/test_parse_date.py]，test_first=true",
+  "result": {
+    "verdict": "pass",
+    "rounds": 1,
+    "passed": 4,
+    "total": 4,
+    "elapsed_s": 19.82,
+    "test_command": "python -m pytest -q",
+    "files": ["src/visit_plan/parse_date.py", "tests/test_parse_date.py"]
+  },
+  "related": {
+    "csv_task": "同一模型在同一夹具族上的较大任务（fixtures/demo-repo 的 import_plans，4 个验收点）曾 3 轮 0/3、耗时 2238.86s；见 docs/evidence/live-s5-python-csv.json（若存在）与 docs/adr/028 的边界说明",
+    "note": "两次结果不矛盾：一个是单函数，一个是跨表头校验/去重/跳行/日期解析的复合任务。写清楚是为了区分「语言能力」与「任务规模」。"
+  },
+  "boundary": "单模型(qwen-plus)单次；未做跨模型/长稳回归。CI 不接 live（无凭证），此报告由脚本可复现。"
+}

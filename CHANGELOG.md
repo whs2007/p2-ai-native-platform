@@ -149,6 +149,29 @@ A2 当时把「Go fixture 走完 S5」标成「执行层达成 / 生成层待 li
   一轮 3/3（32.15s），证据入库 `docs/evidence/live-s5-go.json`（含两次失败尝试的真实归因：
   package 名冲突、本机 go 缓存 Access denied）。不接 CI——CI 没有模型凭证。
 
+### A2 补口续 · S5 既有契约上下文与拦截兜底（Python 大任务从 0/5 到 6/6）
+
+live 实测把「模型会不会写代码」这个问题推进到「模型有没有拿到足够的事实」：
+
+- **Python 同口径对照**：新增 `fixtures/python-s5`（单函数 3 条验收，与 go/node 同规模），
+  `--lang python` 默认用它；qwen-plus 一轮 4/4、19.82s（`docs/evidence/live-s5-python.json`）。
+  大任务（`fixtures/demo-repo` 的 CSV 导入，4 个验收点）走 `--task csv`，单独记录、不混入跨栈对比。
+- **既有文件进上下文**（`index_existing_files`，ADR-028 决定 6）：任务 `files[]` 里已存在的
+  文件（每文件 120 行 / 6000 字符、最多 6 个、标 `truncated`）随每轮上下文给到模型，
+  Test Writer / Executor 提示词要求沿用既有函数名、参数、返回类型。修复前 CSV 任务 3 轮
+  0/5——`tests` 按 `list[list[str]]` 写、`impl` 按 `str` 写，两条契约对不上，失败项一字不变；
+  修复后 3/5。
+- **GateBlocked 转失败项**：写入越界（C-03）与 patch hunk 上下文不匹配原先直接冒泡，
+  未值守跑批崩成 traceback。现在拦下后写成失败项（`<scope:executor>`）并**与上一轮真实
+  失败项合并**回流——只给一句「你越界了」，模型下一轮不知道该改什么，会原地重复同一动作。
+  修复后同一任务第 2 轮因 patch 不匹配被拦、第 3 轮 6/6 通过（3 轮，136.57s）。
+  证据：`docs/evidence/live-s5-python-csv-fixed.json`（含三阶段递进的每轮明细）。
+- **命令基线路径按真实目录给**：`ruff check src tests` 曾写死，在没有 `src/` 或 `tests/` 的
+  仓库上是一条必红命令，而它会被整段回灌进 AGENTS.md §4（等于教后续 Agent 跑错）；
+  `compileall -q src` 同理。改为按仓库里真实存在的目录生成，并补两条单测钉住。
+- **覆盖率门槛**：实测 78%（branch 口径，10708 语句 / 3174 分支），CI 门槛 75 留 3 点余量，
+  注释按实测值更新（原注释还写着「先卡 70」）。
+
 ### 已知边界
 
 - **mock 档只覆盖登记过的场景**：mock LLM 查表，能产出 Python / Go / Node 三套已登记的 S5 产物；

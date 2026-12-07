@@ -1,0 +1,33 @@
+{
+  "probe": "scripts/live_s5_probe.py --lang python --task csv --max-rounds 3",
+  "purpose": "对照实验：同一 live 模型在**较大任务**（表头校验/去重/跳空行/日期解析，4 个验收点）上的 S5 收敛情况。不是跨栈对比（跨栈只用同规模夹具）",
+  "recorded_at": "2026-12-07T12:35:40+08:00",
+  "llm": {
+    "provider": "阿里云百炼 DashScope（OpenAI 兼容）",
+    "model": "qwen-plus",
+    "mode": "live",
+    "cache": "off"
+  },
+  "fixture": "fixtures/demo-repo（既有 import_plans 桩：path: Path -> list[Plan]，docstring 写明 REQ-01..03）",
+  "task": "T1 实现拜访计划 CSV 导入：表头校验、按 store_code 去重、跳过空行、日期解析；files=[src/visit_plan/importer.py, tests/test_importer.py]，test_first=true",
+  "result": {
+    "verdict": "needs_human",
+    "rounds": 3,
+    "passed": 0,
+    "total": 5,
+    "elapsed_s": 131.31,
+    "rounds_detail": [
+      {"round": 1, "passed": 0, "total": 5},
+      {"round": 2, "passed": 0, "total": 5},
+      {"round": 3, "passed": 0, "total": 5}
+    ],
+    "failure_items_invariant": "三轮失败项完全相同（5 条全红）"
+  },
+  "root_cause": {
+    "symptom": "all 5 tests fail with AttributeError: 'list' object has no attribute 'strip'",
+    "detail": "Test Writer 按 list[list[str]] 写测试，Executor 实现成 import_plans(csv_content: str)；两个角色都自创契约，谁也没沿用桩函数既有签名 path: Path -> list[Plan]",
+    "why": "原实现只给模型一句任务描述（repo_brief = '仓库 X；任务 T1'），任务 files[] 里已存在的桩函数与 docstring 约定不在上下文里",
+    "fix": "index_existing_files()：每轮把 files[] 里已存在的文件（每文件 120 行 / 6000 字符，最多 6 个）放进 existing_files；Test Writer / Executor 提示词要求沿用既有签名（ADR-028 决定 6，tests/unit/test_existing_files_context.py）"
+  },
+  "boundary": "单模型(qwen-plus)单次；本轮为修复前的结果，修复后另行实测（见 docs/evidence/live-s5-python-csv-fixed.json）。"
+}

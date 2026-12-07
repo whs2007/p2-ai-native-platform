@@ -39,6 +39,8 @@ _SYSTEM_INSTRUCTION = (
     "与测试文件同语言同包（Go 的 package 名必须等于 stack.package，不得自创）；"
     "stack.test_command 是用来验证的命令。"
     "严禁修改、删除、重命名测试文件；只写 tasks.md 任务 files[] 内的实现文件。"
+    "**签名必须与 existing_files 一致**：同一函数在测试与实现里的名字、参数、返回类型"
+    "必须相同；既有文件给了桩函数就沿用它的签名，不得另起一套契约。"
     "如果上下文里有 failure_items，逐条针对失败原因修复，不要重写无关代码。\n"
     "输出字段：{\"files\": [{\"path\": \"<按 stack 惯例>\", \"content\": \"...\"}]}。\n"
     "新建文件用 content；文件已存在时优先用 patch（unified diff，含 @@ -a,b +c,d @@ 行），"

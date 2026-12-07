@@ -209,3 +209,35 @@ def test_tdd_saves_plan_artifact_and_state(repo: Path, settings):
     index = indexer.load()
     assert "src/visit_plan/importer.py" in index.get("files", {})
     assert "tests/test_importer.py" in index.get("files", {})
+
+
+def test_scope_block_is_a_failure_item_not_a_crash(repo: Path, settings):
+    """Executor 想改测试被 C-03 拦下时，整次 /add 不能崩成 traceback。
+
+    live 实测真踩过：模型把测试改成自己的签名，C-03 正确拦下，但 GateBlocked 直接
+    冒泡出 run_task，未值守跑批就此中断。边界该拦，拦完要变成「下一轮可见的失败项」。
+    """
+    import copy
+
+    from specflow.llm import mock_data
+
+    responses = copy.deepcopy(mock_data.RESPONSES)
+    # executor 把测试文件当成实现文件写 → C-03 必拦
+    responses["tdd-impl"] = {
+        "default": {"files": [{"path": "tests/test_importer.py", "content": "def test_x(): pass\n"}]}
+    }
+    settings.ensure_spec_dirs()
+    runner = TDDRunner(settings, None, None, MockLLM(responses=responses), None)
+
+    outcome = runner.run_task(T1_TASK, max_rounds=2)
+
+    assert outcome.verdict == "needs_human"
+    assert outcome.rounds == 2
+    # failure_items 保持「最后一轮的失败项」语义（与 verifier 一致），事件流里两轮都留痕
+    cases = [item["case"] for item in outcome.failure_items]
+    assert cases == ["<scope:executor>"]
+    # 事件流里也留痕，而不是只在返回值里
+    blocked = [event for event in outcome.events if event["event"] == "scope_blocked"]
+    assert len(blocked) == 2 and "C-03" in blocked[0]["reason"]
+    # 测试文件没被改写
+    assert (repo / "tests" / "test_importer.py").exists()

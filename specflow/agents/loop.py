@@ -27,12 +27,13 @@ from specflow.agents.base import (
     AgentContext,
     artifact_brief,
     artifact_section,
+    index_existing_files,
 )
 from specflow.agents.executor import Executor
 from specflow.agents.planner import Planner
 from specflow.agents.test_writer import TestWriter
 from specflow.agents.verifier import Verifier
-from specflow.errors import UsageError
+from specflow.errors import GateBlocked, UsageError
 from specflow.util import append_jsonl, now_iso, rel_posix
 
 __all__ = ["TDDOutcome", "TDDRunner", "render_tdd_plan"]
@@ -178,6 +179,9 @@ class TDDRunner:
                 plan=plan,
                 failure_items=list(failure_items),
                 round=round_no,
+                # 每轮重读：上一轮写出的实现也是「既有契约」，下一轮必须在此基础上改，
+                # 而不是推倒重来又换一套签名。
+                existing_files=index_existing_files(project_dir, task),
             )
 
             started = time.monotonic()
@@ -196,8 +200,29 @@ class TDDRunner:
             ctx.plan = plan
 
             started = time.monotonic()
-            tests_result = self.test_writer.write(ctx)
-            test_paths = self.test_writer.apply(ctx, tests_result)
+            try:
+                tests_result = self.test_writer.write(ctx)
+                test_paths = self.test_writer.apply(ctx, tests_result)
+            except GateBlocked as exc:
+                # GateBlocked（写入越界 / 补丁上下文不匹配）不该炸掉未值守跑批：拦下来
+                # 是边界该做的事，但要把「为什么拦」变成下一轮可见的失败项，而不是一个
+                # traceback 收场。live 实测两种都踩过：executor 想改测试被 C-03 拦下、
+                # 以及 patch 的 hunk 上下文对不上——原实现都直接冒泡崩掉整次 /add。
+                # 越界提示必须和「上一轮真正红的用例」一起回流：只给一句「你越界了」，
+                # 下一轮模型不知道该改什么，就会原地重复同一个动作（live 实测真这样转了两轮）。
+                failure_items = _merge_scope_failure(
+                    failure_items, _scope_failure(str(exc), role="test_writer")
+                )
+                self._emit(
+                    events,
+                    round_no=round_no,
+                    role="test_writer",
+                    event="scope_blocked",
+                    reason=str(exc),
+                    elapsed_ms=_elapsed_ms(started),
+                    tokens=0,
+                )
+                continue
             test_rel = [rel_posix(path, project_dir) for path in test_paths]
             self._emit(
                 events,
@@ -211,8 +236,21 @@ class TDDRunner:
             )
 
             started = time.monotonic()
-            impl_result = self.executor.apply(ctx)
-            impl_paths = self.executor.write(ctx, impl_result)
+            try:
+                impl_result = self.executor.apply(ctx)
+                impl_paths = self.executor.write(ctx, impl_result)
+            except GateBlocked as exc:
+                failure_items = _merge_scope_failure(failure_items, _scope_failure(str(exc), role="executor"))
+                self._emit(
+                    events,
+                    round_no=round_no,
+                    role="executor",
+                    event="scope_blocked",
+                    reason=str(exc),
+                    elapsed_ms=_elapsed_ms(started),
+                    tokens=0,
+                )
+                continue
             impl_rel = [rel_posix(path, project_dir) for path in impl_paths]
             self._emit(
                 events,
@@ -384,3 +422,18 @@ def _usage_total(usage: Mapping[str, Any] | None) -> int:
         return int(usage.get("total_tokens") or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _scope_failure(message: str, *, role: str) -> dict[str, str]:
+    """把 GateBlocked（越界 / 补丁不可应用）包装成一条失败项交给下一轮。"""
+    return {
+        "case": f"<scope:{role}>",
+        "error": message[:500],
+        "action": "按报错原因调整：越界就收回 files[] 内；补丁不匹配就改用完整 content 重写该文件。",
+    }
+
+
+def _merge_scope_failure(previous: list[dict[str, Any]], scope_item: dict[str, str]) -> list[dict[str, Any]]:
+    """越界项置顶 + 保留上一轮真实失败项（同名 scope 项去重，避免逐轮堆积）。"""
+    kept = [item for item in previous if item.get("case") != scope_item["case"]]
+    return [scope_item, *kept]
