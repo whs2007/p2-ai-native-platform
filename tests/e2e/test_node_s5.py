@@ -4,7 +4,7 @@
 - 写入边界按语言惯例放行 `*.test.mjs`（C-02），executor 不得改它（C-03）；
 - `npm test` 走 `node --test --test-reporter=tap`，失败项用例名从 TAP 的
   `not ok N - <name>` 里取——不是一句「退出码 1」；
-- 首轮两个 bug（时区 + 斜杠容错）→ 2 条失败回流 → 第二轮 3/3 全绿。
+- 首轮两个 bug（空白串不报错 + 斜杠容错）→ 2 条失败回流 → 第二轮 3/3 全绿。
 
 边界：Windows 上 `npm` 是 `npm.cmd`，`subprocess` 不经过 shell 无法直接 spawn
 （CreateProcess 找不到可执行文件），本用例在 Windows skip —— 这是执行网关已知的
@@ -91,9 +91,10 @@ def test_s5_runs_on_node_stack(tmp_path: Path) -> None:
         ("verifier", "pass"),
     ]
 
-    # 失败项必须带 TAP 用例名（首轮两个 bug：本地时区把日期算前一天 + 斜杠被容错）
+    # 失败项必须带 TAP 用例名。两个 bug 与时区无关（UTC / UTC+8 失败集一致）：
+    # 空白串返回纪元零点、斜杠被“顺手容错”。
     fail_event = next(event for event in outcome.events if event["event"] == "fail")
-    assert fail_event["failure_items"] == ["解析合法 ISO 日期", "拒绝非 ISO 格式"]
+    assert fail_event["failure_items"] == ["拒绝空白字符串", "拒绝非 ISO 格式"]
     assert (fail_event["passed"], fail_event["total"]) == (1, 3)
 
     report = Path(settings.artifacts_dir) / "tdd-report.jsonl"

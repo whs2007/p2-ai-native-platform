@@ -123,7 +123,14 @@ _TAP_COUNTS = {
 }
 #: TAP 的失败行：`not ok 2 - 拒绝非 ISO 格式`。带用例名才能定位到具体断言，
 #: 只给一句「测试失败」等于让人重新跑一遍去猜（Go 栈已经能给出用例名）。
-_TAP_NOT_OK = re.compile(r"^not ok\s+\d+\s*-\s*(.+?)\s*$", re.MULTILINE)
+#:
+#: 行首允许缩进：node 把测试文件当 subtest 时，子用例会被缩进两级（不同 node
+#: 版本/是否经 npm 包装行为不一致，CI 上真丢过用例名）。只锚 `not ok N -`，
+#: 不锚列位置。
+_TAP_NOT_OK = re.compile(r"^[ \t]*not ok\s+\d+\s*-\s*(.+?)\s*$", re.MULTILINE)
+#: TAP 里「整个测试文件的汇总结果」形如 `not ok 1 - plan.test.mjs`：那是文件级
+#: 结论，不是具体断言名。有用例名时优先用用例名，只剩文件级时才退回它。
+_TAP_FILE_LEVEL = re.compile(r"^[^\s]+\.(?:m?[jt]s|mjs|cjs|py|go)$", re.IGNORECASE)
 
 
 def parse_go_test_output(output: str, returncode: int | None = None) -> dict[str, Any]:
@@ -201,7 +208,10 @@ def parse_generic_output(output: str, returncode: int | None = None) -> dict[str
     failure_items: list[dict[str, str]] = []
     if returncode not in (0, None):
         # 优先拿 TAP 的 not ok 用例名：失败项要能指到具体断言，而不是一句「退出码 1」。
-        cases = [match.group(1) for match in _TAP_NOT_OK.finditer(output)]
+        # 文件级汇总行（`not ok 1 - plan.test.mjs`）排在用例名之后；同名重复行去重保序。
+        raw_cases = [match.group(1) for match in _TAP_NOT_OK.finditer(output)]
+        named = [name for name in raw_cases if not _TAP_FILE_LEVEL.match(name)]
+        cases = list(dict.fromkeys(named or raw_cases))
         if cases:
             failure_items = [
                 {

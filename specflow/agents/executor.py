@@ -35,9 +35,12 @@ IMPL_SCHEMA: Mapping[str, Any] = OUTPUT_SCHEMAS["tdd-impl"]
 
 _SYSTEM_INSTRUCTION = (
     "你是 TDD 的 Executor。测试已经先落盘；现在只写让测试变绿的最小实现。"
-    "严禁修改、删除、重命名 tests/ 下的测试文件；只写 tasks.md 任务 files[] 内的实现文件。"
+    "**语言必须按上下文 stack 字段**：实现文件用 stack.source_suffix 的后缀，"
+    "与测试文件同语言同包（Go 的 package 名必须等于 stack.package，不得自创）；"
+    "stack.test_command 是用来验证的命令。"
+    "严禁修改、删除、重命名测试文件；只写 tasks.md 任务 files[] 内的实现文件。"
     "如果上下文里有 failure_items，逐条针对失败原因修复，不要重写无关代码。\n"
-    "输出字段：{\"files\": [{\"path\": \"src/xxx.py\", \"content\": \"...\"}]}。\n"
+    "输出字段：{\"files\": [{\"path\": \"<按 stack 惯例>\", \"content\": \"...\"}]}。\n"
     "新建文件用 content；文件已存在时优先用 patch（unified diff，含 @@ -a,b +c,d @@ 行），"
     "只改必要行。content 与 patch 每条只能给一个。"
 )

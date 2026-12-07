@@ -131,8 +131,15 @@ A2 当时把「Go fixture 走完 S5」标成「执行层达成 / 生成层待 li
 - **第三栈 Node**：`fixtures/node-s5` + `tdd-*-node` 三张表，`npm test` 走
   `node --test --test-reporter=tap`；`parse_generic_output` 新增 TAP `not ok N - <name>`
   用例名提取（失败项不再只有一句「退出码 1」）。`tests/e2e/test_node_s5.py` 两轮收敛
-  （首轮时区 + 斜杠容错两个 bug → 2 条失败回流）。Windows 上 `npm.cmd` 需 shell 而
-  网关坚持 shell=False，该用例在 Windows skip 并记录为已知边界。
+  （首轮空白串不报错 + 斜杠容错两个 bug → 2 条失败回流）。Windows 上 `npm.cmd` 需 shell
+  而网关坚持 shell=False，该用例在 Windows skip 并记录为已知边界。
+- **提示词不再是 pytest 专用**：`stack_payload()` 把 `stack.name / test_file /
+  test_command / package / module_system` 注入 Agent 上下文，TestWriter / Executor 的
+  系统提示词按栈选语言与命名。live 实测踩出的坑：只给命名惯例时模型自创 `package main`，
+  与仓库既有 `package visitplan` 同目录冲突，编译三轮全红——**仓库事实要从仓库里读给模型**。
+- **live 实测（生成层闭环）**：新增 `scripts/live_s5_probe.py`，qwen-plus 在 Go fixture 上
+  一轮 3/3（32.15s），证据入库 `docs/evidence/live-s5-go.json`（含两次失败尝试的真实归因：
+  package 名冲突、本机 go 缓存 Access denied）。不接 CI——CI 没有模型凭证。
 
 ### 已知边界
 

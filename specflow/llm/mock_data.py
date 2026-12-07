@@ -690,14 +690,15 @@ test("拒绝非 ISO 格式", () => {
 '''
 
 _NODE_IMPL_BUGGY = '''\
-// round=1 首轮实现：两个 bug —— 把斜杠当分隔符“顺手容错”，且按本地时区构造日期。
+// round=1 首轮实现：两个 bug —— 空白串返回纪元零点（该报错却不报），
+// 且把斜杠当分隔符“顺手容错”。两处都与时区无关，UTC 与 UTC+8 上失败集一致。
 export function parsePlanDate(raw) {
   const normalized = String(raw).replace(/\\//g, "-").trim();
   if (!normalized) {
-    throw new Error("plan_date 为空");
+    return new Date(0);
   }
   const [year, month, day] = normalized.split("-").map(Number);
-  return new Date(year, month - 1, day);
+  return new Date(Date.UTC(year, month - 1, day));
 }
 '''
 

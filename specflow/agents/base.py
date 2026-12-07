@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +28,7 @@ __all__ = [
     "check_scope",
     "ensure_scope",
     "normalize_rel_path",
+    "stack_payload",
     "stack_scenario",
     "task_file_set",
 ]
@@ -232,6 +234,85 @@ def stack_scenario(base: str, project_dir: Path) -> str:
     return base
 
 
+#: 各栈写给模型看的命名惯例。提示词里不能写死 pytest——那等于让 live 模型
+#: 在 Go 仓库里产出 Python 测试（真实跑过一次，模型完全照做，然后一个用例都跑不了）。
+_STACK_CONVENTIONS: dict[str, dict[str, str]] = {
+    "python": {
+        "test_file": "test_*.py（pytest 收集）",
+        "source_suffix": ".py",
+    },
+    "go": {
+        "test_file": "*_test.go（与实现同目录同 package，package 名必须一致）",
+        "source_suffix": ".go",
+    },
+    "node": {
+        "test_file": "*.test.mjs / *.test.js（node --test 收集）",
+        "source_suffix": ".mjs / .js（与 package.json 的 type 一致）",
+    },
+    "unknown": {
+        "test_file": "（未识别语言，按仓库既有惯例）",
+        "source_suffix": "（未识别语言，按仓库既有惯例）",
+    },
+}
+
+
+def stack_payload(project_dir: Path) -> dict[str, Any]:
+    """给 Agent 的语言栈上下文：模型据此选语言与命名，不靠猜。
+
+    「命名惯例」不够用——live 实测过一次：模型写 Go 时自作主张 `package main`，
+    而仓库既有文件是 `package visitplan`，同目录两个包直接编译失败，三轮跑不动。
+    因此这里把**仓库里已经存在的事实**（package 名、模块系统）一并给出去。
+    """
+    try:
+        from specflow.execution.runners import detect_stack
+
+        stack = detect_stack(Path(project_dir))
+    except Exception:
+        return {"name": "unknown", "evidence": "", "test_command": "", **_STACK_CONVENTIONS["unknown"]}
+    conventions = _STACK_CONVENTIONS.get(stack.name, _STACK_CONVENTIONS["unknown"])
+    payload: dict[str, Any] = {
+        "name": stack.name,
+        "evidence": stack.evidence,
+        "test_command": " ".join(stack.test_command),
+        **conventions,
+    }
+    if stack.name == "go":
+        package = _existing_go_package(Path(project_dir))
+        if package:
+            payload["package"] = package
+    elif stack.name == "node":
+        payload["module_system"] = _node_module_system(Path(project_dir))
+    return payload
+
+
+def _existing_go_package(project_dir: Path) -> str:
+    """仓库根目录既有 .go 文件的 package 名（跳过 *_test.go）；读不到返回空串。"""
+    try:
+        files = sorted(project_dir.glob("*.go"))
+    except OSError:
+        return ""
+    for path in files:
+        if path.name.endswith("_test.go") or not path.is_file():
+            continue
+        try:
+            for line in path.read_text(encoding="utf-8", errors="replace").splitlines()[:40]:
+                matched = re.match(r"\s*package\s+([A-Za-z_]\w*)", line)
+                if matched:
+                    return matched.group(1)
+        except OSError:
+            continue
+    return ""
+
+
+def _node_module_system(project_dir: Path) -> str:
+    """package.json 的 type 字段：module=ESM，commonjs（或缺省）=CJS。"""
+    try:
+        data = json.loads((project_dir / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "commonjs"
+    return "module" if str(data.get("type") or "").lower() == "module" else "commonjs"
+
+
 # ---------------------------------------------------------------------- #
 # 上游产物摘要
 # ---------------------------------------------------------------------- #
@@ -328,6 +409,7 @@ class BaseAgent:
     def _context_payload(ctx: AgentContext) -> dict[str, Any]:
         return {
             "round": ctx.round,
+            "stack": stack_payload(ctx.project_dir),
             "task": ctx.task,
             "tasks": ctx.tasks,
             "plan": ctx.plan,

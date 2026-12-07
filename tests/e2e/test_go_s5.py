@@ -166,3 +166,37 @@ def test_go_test_files_pass_scope_but_impl_still_blocked(tmp_path: Path) -> None
         check_scope("store.test.ts", task=node_task, role="test_writer", project_dir=repo).severity == "allow"
     )
     assert check_scope("store.ts", task=node_task, role="test_writer", project_dir=repo).rule_id == "C-02"
+
+
+def test_agent_prompts_carry_stack_conventions(tmp_path: Path) -> None:
+    """提示词必须带语言栈信息：写死 pytest 会让 live 模型在 Go 仓库产 Python 测试。
+
+    这条不需要 go 工具链——只检查 messages 的构造结果，任何平台都能跑。
+    """
+    from specflow.agents.base import AgentContext, stack_payload
+    from specflow.agents.executor import Executor
+    from specflow.agents.test_writer import TestWriter
+
+    repo = tmp_path / "go-repo"
+    shutil.copytree(GO_S5_FIXTURE, repo)
+    payload = stack_payload(repo)
+    assert payload["name"] == "go"
+    assert "_test.go" in payload["test_file"]
+    assert payload["test_command"].startswith("go test")
+
+    ctx = AgentContext(
+        project_dir=repo,
+        task=T1_TASK,
+        tasks=[T1_TASK],
+        design_brief="",
+        domain_rules="",
+        repo_brief="",
+    )
+    for agent in (TestWriter(MockLLM()), Executor(MockLLM())):
+        messages = agent.build_messages(ctx)
+        system = messages[0]["content"]
+        user = messages[1]["content"]
+        assert "stack" in system and "stack" in user
+        assert '"name": "go"' in user
+        assert "_test.go" in user
+        assert "pytest" not in system

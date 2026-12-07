@@ -1,0 +1,38 @@
+{
+  "probe": "scripts/live_s5_probe.py --lang go --max-rounds 3",
+  "purpose": "A2 遗留项「Go fixture 走完 S5 / 生成层待 live 模型」的真实验证：模型是否按仓库语言栈写代码，而不是靠 mock 查表",
+  "recorded_at": "2026-12-07T11:44:39+08:00",
+  "llm": {
+    "provider": "阿里云百炼 DashScope（OpenAI 兼容）",
+    "model": "qwen-plus",
+    "mode": "live",
+    "cache": "off"
+  },
+  "fixture": "fixtures/go-s5（go.mod + 既有 package visitplan，函数待实现）",
+  "task": "T1 实现 ParsePlanDate(raw string) (time.Time, error)：YYYY-MM-DD 解析，空白与非 ISO 格式报错；files=[plan_test.go, plan_date.go]，test_first=true",
+  "result": {
+    "verdict": "pass",
+    "rounds": 1,
+    "passed": 3,
+    "total": 3,
+    "elapsed_s": 32.15,
+    "test_command": "go test -v ./...",
+    "files": ["plan_test.go", "plan_date.go"]
+  },
+  "failed_attempts": [
+    {
+      "attempt": 1,
+      "symptom": "3 轮 <go test> 全失败、用例数 0",
+      "root_cause": "提示词只给了命名惯例（*_test.go），没给仓库既有 package 名；模型写了 package main，与 plan.go 的 package visitplan 冲突，同目录两包编译失败",
+      "fix": "stack_payload 增加 package 字段（扫描根目录既有 .go），提示词要求 package 必须等于 stack.package"
+    },
+    {
+      "attempt": 2,
+      "symptom": "package 正确后仍 3 轮失败、用例数 0",
+      "root_cause": "本机 %LOCALAPPDATA%/go-build 缓存条目访问被拒，go test 在启动阶段就报 Access is denied，一个用例都没跑（与模型代码无关）；用干净 GOCACHE 手工复跑同一份代码得到 ok example.com/visitplan 0.554s",
+      "fix": "probe 把 GOCACHE/GOTMPDIR 指到实验目录，并给 verifier 传 -work（避免宿主禁止删除临时目录把「通过」改写成非 0 退出码）",
+      "lesson": "「0/0 失败」要先分清是代码错还是工具链/环境错——Verifier 的 total=0 正是这个信号"
+    }
+  ],
+  "boundary": "单模型(qwen-plus)单次；未做跨模型/长稳回归。CI 不接 live（无凭证），此报告由脚本可复现。"
+}
