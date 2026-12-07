@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -20,6 +21,12 @@ from pathlib import Path
 
 from specflow.errors import HookError
 from specflow.hooks.rules import check_command
+
+# 平台分支单独抽成常量，测试才能把另一条分支也跑一遍（os.name 不能随便 patch）。
+_IS_WINDOWS = os.name == "nt"
+
+# 杀掉进程树之后等管道收尾的时间。给的是「收集残留输出」的窗口，不是执行窗口。
+_KILL_GRACE_S = 5.0
 
 __all__ = [
     "ExecutionGateway",
@@ -139,6 +146,44 @@ class ExecutionGateway:
         env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
         return env
 
+    @staticmethod
+    def _kill_tree(proc: subprocess.Popen[str]) -> None:
+        """超时后杀掉**整棵**进程树，而不只是直接子进程。
+
+        `proc.kill()` 只结束直接子进程。被跑的命令自己再起子进程时（pytest 跑用例、
+        npm 跑 script、go test 跑二进制），孙子进程会继续活着——本机实测见过一个
+        几小时不退的孤儿 pytest。POSIX 走进程组（父进程用 start_new_session 独立成组），
+        Windows 走 `taskkill /T`。
+
+        清理本身 fail-open：清理失败不该把「超时」这个已有结论变成异常。
+        """
+        if _IS_WINDOWS:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                    capture_output=True,
+                    check=False,
+                )
+                return
+            except OSError:  # taskkill 不在 PATH 时退回只杀直接子进程
+                pass
+        else:
+            # os.killpg / signal.SIGKILL 在 Windows 的类型存根里不存在，而这段只在
+            # POSIX 上执行——按名字取，免得 mypy 在 Windows 上按当前平台报 attr-defined。
+            killpg = getattr(os, "killpg", None)
+            getpgid = getattr(os, "getpgid", None)
+            sigkill = getattr(signal, "SIGKILL", signal.SIGTERM)
+            if killpg is not None and getpgid is not None:
+                try:
+                    killpg(getpgid(proc.pid), sigkill)
+                    return
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
     def _run_local(
         self,
         request: ExecutionRequest,
@@ -147,24 +192,18 @@ class ExecutionGateway:
         rule_id: str,
     ) -> ExecutionResult:
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 command,
                 cwd=str(request.cwd),
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=request.timeout_s,
                 env=self._build_env(request),
-            )
-        except subprocess.TimeoutExpired as exc:
-            return ExecutionResult(
-                command=command,
-                returncode=124,
-                stdout=str(exc.stdout or ""),
-                stderr=f"timeout（>{request.timeout_s:.0f}s）",
-                policy_decision=decision,
-                rule_id=rule_id,
+                # 让命令独占一个进程组：超时时按组杀，孙子进程无处可躲。
+                # Windows 没有进程组语义，start_new_session 只在 POSIX 有意义。
+                start_new_session=not _IS_WINDOWS,
             )
         except OSError as exc:
             # 网关的契约是「返回结果」，不是「把异常抛给调用方」。典型场景：Windows 上
@@ -179,11 +218,29 @@ class ExecutionGateway:
                 rule_id=rule_id,
             )
         limit = self.policy.max_output_chars
+        try:
+            stdout, stderr = proc.communicate(timeout=request.timeout_s)
+        except subprocess.TimeoutExpired:
+            self._kill_tree(proc)
+            try:
+                stdout, stderr = proc.communicate(timeout=_KILL_GRACE_S)
+            except subprocess.TimeoutExpired:
+                # 管道被别人的句柄占着（Windows 上杀完也读不到 EOF）：不在这里等，
+                # 直接按超时返回。残留句柄比挂死好收尾得多。
+                stdout, stderr = "", ""
+            return ExecutionResult(
+                command=command,
+                returncode=124,
+                stdout=(stdout or "")[:limit],
+                stderr=f"timeout（>{request.timeout_s:.0f}s）",
+                policy_decision=decision,
+                rule_id=rule_id,
+            )
         return ExecutionResult(
             command=command,
             returncode=proc.returncode,
-            stdout=(proc.stdout or "")[:limit],
-            stderr=(proc.stderr or "")[:limit],
+            stdout=(stdout or "")[:limit],
+            stderr=(stderr or "")[:limit],
             policy_decision=decision,
             rule_id=rule_id,
         )

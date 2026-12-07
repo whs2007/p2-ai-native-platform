@@ -360,21 +360,24 @@ def test_verifier_handles_timeout(tmp_path):
     """超时必须能杀掉**跑到一半**的用例，而不是只在启动阶段掐掉。
 
     原用例用 timeout_s=0.01 配一条瞬间通过的测试，实际掐在解释器启动上——既没证明
-    「执行中被杀」，也让不同负载下谁先到说不清。改为 sleep 的用例 + 0.5s 超时，
-    并断言总耗时远小于 sleep 时长。
+    「执行中被杀」，也让不同负载下谁先到说不清。
+
+    超时值必须**明显大于**子进程启动开销（venv python + `-m pytest` 约 0.3–0.6s），
+    又要**明显小于** sleep 时长，否则负载一高就退化成「掐在启动阶段」。这里取
+    2s 对 10s：启动余量 ≥3 倍，执行窗口 ≥4 倍。
     """
     import time
 
     repo = _make_repo(tmp_path)
     test_file = repo / "tests" / "test_slow.py"
-    test_file.write_text("import time\n\ndef test_slow():\n    time.sleep(3)\n", encoding="utf-8")
+    test_file.write_text("import time\n\ndef test_slow():\n    time.sleep(10)\n", encoding="utf-8")
     started = time.monotonic()
-    result = Verifier(timeout_s=0.5).run(_ctx(repo), [test_file])
+    result = Verifier(timeout_s=2.0).run(_ctx(repo), [test_file])
     elapsed = time.monotonic() - started
     assert result["passed"] is False
     assert result["failure_items"][0]["case"] == "<pytest>"
     assert "timeout" in result["failure_items"][0]["error"].lower()
-    assert elapsed < 2.5, f"超时后没有及时返回（{elapsed:.1f}s）"
+    assert elapsed < 6.0, f"超时后没有及时返回（{elapsed:.1f}s，sleep 了 10s）"
 
 
 def test_verifier_command_uses_current_interpreter_and_no_cache():

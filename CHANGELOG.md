@@ -201,6 +201,21 @@ live 实测把「模型会不会写代码」这个问题推进到「模型有没
   扩成 4 个任务，断言 4 个任务全跑、轮次取最大（2 而非求和）、通过数求和（28/28）、
   每个任务都留实跑文件记录；另有「没有 tasks.md 时门控 exit 2」的反向断言。
 
+### A2 补口续 · 超时收掉整棵进程树（[ADR-030](./docs/adr/030-超时按进程树清理与超时余量.md)）
+
+- **超时不再留孤儿**：`ExecutionGateway._run_local` 从 `subprocess.run(timeout=)` 改成
+  `Popen` + `communicate(timeout)`；超时后按**进程树**清理——POSIX `killpg(SIGKILL)`
+  （命令以 `start_new_session=True` 独占进程组）、Windows `taskkill /F /T`，收尾最多再等
+  5s 收残留输出，等不到就按超时返回。起因是本机一次被杀的全量测试留下一个子 pytest，
+  它跑的是一条 `assert 1+1==2` 的用例却挂了几小时——旧实现只 `kill()` 直接子进程。
+  契约不变：仍是返回结果而非抛异常，`rc=124` 与 `timeout（>Xs）` 文案不动。
+- **超时用例的余量修对了**：`test_verifier_handles_timeout` 从「0.5s 超时 / sleep 3」改为
+  「2s 超时 / sleep 10 / 断言 < 6s」。实测 venv python 起 `-m pytest` 要 0.3–0.6s，旧参数
+  只剩 0.1s 余量，负载一高就掐在解释器启动阶段——正是该用例自己写明「不该这样」的情形。
+- 回归：`test_gateway_timeout_kills_the_whole_process_tree`（POSIX 真起「子进程生孙子进程」
+  的命令，超时后断言孙子 PID 消失，CI Linux 覆盖）+ `test_kill_tree_uses_taskkill_on_windows`
+  （Windows 分支形状）。本机全量 827 passed / 6 skipped / 159s，覆盖率 79%（10795 语句 / 3208 分支）。
+
 ### 已知边界
 
 - **mock 档只覆盖登记过的场景**：mock LLM 查表，能产出 Python / Go / Node 三套已登记的 S5 产物；
