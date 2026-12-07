@@ -26,6 +26,20 @@ bandit -r specflow -ll
 pip install pre-commit && pre-commit install
 ```
 
+### 改到"环境相关"代码时必须再跑一遍干净副本
+
+```bash
+python scripts/verify_clean_checkout.py                     # 全量
+python scripts/verify_clean_checkout.py --tests tests/unit  # 只跑受影响目录
+```
+
+本地仓库里有 `.pytest-tmp/`、`Temp/`、缓存、历史产物，**它们会掩盖缺陷**。真实案例：
+`conftest.py` 把 basetemp 改成"不预建目录"，本机一路全绿；CI 全新检出没有
+`.pytest-tmp/` 这个父目录，497 条 `tmp_path` 用例在 setup 阶段全红。
+
+凡是改到 pytest 夹具、临时/缓存目录推导、"目录不存在时怎么办"、路径解析，提交前用上面
+这条命令验一遍——它在只含 `git ls-files` 内容的副本里跑（含未提交改动，不含任何产物）。
+
 ## 提交规范
 
 - 提交信息：`<type>(<scope>): <一句话>`，type 取 `feat / fix / refactor / test / docs / ci / chore`；

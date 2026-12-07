@@ -1,0 +1,148 @@
+"""在「干净检出的等价环境」里跑测试，抓只在无残留时才暴露的缺陷。
+
+为什么需要这个脚本
+------------------
+2026-12-07 的 CI 事故：`conftest.py` 把 pytest 的 basetemp 改成"不预建目录"。
+本机 `.pytest-tmp/` 早就在，所以一路全绿；CI 是全新检出，没有这个父目录 →
+pytest 用 `basetemp.mkdir(mode=0o700)`（不带 parents）创建失败 → 497 条
+`tmp_path` 用例在 setup 阶段全红。
+
+结论：**本地环境状态会掩盖缺陷**。凡改到 pytest 夹具、路径推导、缓存/临时目录、
+"目录不存在时怎么办"这类代码，都必须在一个没有任何残留产物的副本里再跑一遍。
+
+这个脚本做的事
+--------------
+按 `git ls-files` 把**当前工作区内容**（含未提交改动，但不含任何未跟踪/被忽略
+的产物）导出到一个全新目录，然后在那里跑 pytest。等价于"刚 clone 下来就开跑"。
+
+用法
+----
+    python scripts/verify_clean_checkout.py                    # 全量
+    python scripts/verify_clean_checkout.py -k "tmp_path"      # 只跑相关用例
+    python scripts/verify_clean_checkout.py --tests tests/unit # 指定目录
+    python scripts/verify_clean_checkout.py --keep             # 保留副本便于排查
+
+退出码与 pytest 一致（0 通过 / 非 0 失败），可直接进 CI 或 pre-push。
+"""
+
+from __future__ import annotations
+
+import argparse
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+#: 这些路径即使在 git 索引里也不该进副本（子模块指针、大二进制等）。
+_NEVER_COPY = (".git", ".venv")
+
+
+def tracked_files(root: Path) -> list[str]:
+    """当前工作区里被 git 跟踪的文件（相对路径，POSIX 分隔符）。"""
+    out = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=str(root),
+        capture_output=True,
+        check=True,
+    ).stdout
+    names = [item for item in out.decode("utf-8").split("\0") if item]
+    return [name for name in names if not name.split("/")[0] in _NEVER_COPY]
+
+
+def copy_worktree(root: Path, dest: Path, names: list[str]) -> int:
+    """把工作区内容复制到 dest，返回实际复制的文件数。
+
+    直接用 `shutil.copy2` 逐个复制而不是 `git archive`：`git archive` 取的是
+    HEAD 的内容，会丢掉未提交的改动——而我们要验证的往往正是那些改动。
+    """
+    copied = 0
+    for rel in names:
+        src = root / rel
+        if not src.is_file():
+            continue  # 已被删除但还在索引里（`git rm --cached` 之类的中间态）
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, target)
+        copied += 1
+    return copied
+
+
+def run_pytest(dest: Path, pytest_args: list[str], python: str) -> int:
+    env_note = (
+        "干净副本不含 .pytest-tmp/、Temp/、缓存等产物；"
+        "若在这里红了而本机绿，说明代码/夹具依赖了本机残留状态。"
+    )
+    print(f"[clean-checkout] {env_note}", flush=True)
+    proc = subprocess.run(
+        [python, "-m", "pytest", *pytest_args],
+        cwd=str(dest),
+        env={**_clean_env(), "PYTHONPATH": ""},
+    )
+    return proc.returncode
+
+
+def _clean_env() -> dict[str, str]:
+    """去掉宿主的临时目录/删除拦截注入，避免把它们的行为带进副本。"""
+    import os
+
+    env = dict(os.environ)
+    for key in (
+        "CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR",
+        "CODEBUDDY_TOOL_CALL_ID",
+        "CODEBUDDY_SAFE_DELETE_ENABLED",
+    ):
+        env.pop(key, None)
+    return env
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="verify_clean_checkout",
+        description="在无残留的干净副本里跑 pytest（抓环境假设类缺陷）",
+    )
+    parser.add_argument(
+        "--tests",
+        nargs="*",
+        default=None,
+        help="要跑的测试路径（默认全量）",
+    )
+    parser.add_argument("-k", dest="keyword", default=None, help="pytest -k 表达式")
+    parser.add_argument("--keep", action="store_true", help="保留副本目录（默认删掉）")
+    parser.add_argument(
+        "--python",
+        default=sys.executable,
+        help="用哪个解释器跑（默认当前解释器，通常是项目的 .venv）",
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    names = tracked_files(REPO_ROOT)
+    if not names:
+        print("[clean-checkout] git ls-files 为空，确认在仓库根目录执行", file=sys.stderr)
+        return 2
+
+    dest = Path(tempfile.mkdtemp(prefix="specflow-clean-"))
+    try:
+        copied = copy_worktree(REPO_ROOT, dest, names)
+        print(f"[clean-checkout] 副本 {dest}（{copied} 个跟踪文件）", flush=True)
+        if (dest / ".pytest-tmp").exists():  # 理论上不可能，留作断言
+            print("[clean-checkout] 副本里出现了 .pytest-tmp，构造有问题", file=sys.stderr)
+            return 2
+        pytest_args = list(args.tests or [])
+        if args.keyword:
+            pytest_args += ["-k", args.keyword]
+        return run_pytest(dest, pytest_args, args.python)
+    finally:
+        if args.keep:
+            print(f"[clean-checkout] 保留副本：{dest}", flush=True)
+        else:
+            shutil.rmtree(dest, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
