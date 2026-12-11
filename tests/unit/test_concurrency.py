@@ -20,7 +20,7 @@ from specflow.artifacts.lock import FileLock
 from specflow.engine.state import State, StateStore
 from specflow.enterprise.audit import AuditContention, AuditLog
 from specflow.enterprise.jobs import RUNNING, IllegalJobTransition, JobStore
-from specflow.errors import LockBusy
+from specflow.errors import LockBusy, StateConflict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -259,9 +259,43 @@ def test_file_lock_single_holder_under_contention(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------- #
-# 原子写：并发写同一个文件，读侧永远拿到合法 JSON
+# 并发写：不产生非法 JSON，**且不丢更新**
 # ---------------------------------------------------------------------- #
-def test_concurrent_state_saves_never_produce_invalid_json(tmp_path: Path) -> None:
+def test_lock_release_retries_when_file_is_momentarily_busy(tmp_path: Path, monkeypatch) -> None:
+    """释放锁时撞上"文件正被别人读"必须重试，不能静默失败。
+
+    静默失败的后果不是"少删一个文件"：锁文件会残留到 TTL 到期，期间所有写者
+    只能干等——实测 6 进程 × 10 次写会从 1 秒退化成 180 秒超时，看起来像死锁。
+    """
+    lock_path = tmp_path / "state.lock"
+    lock = FileLock(lock_path, artifact="state", owner="tester", session_id="ses_test")
+    lock.acquire()
+    assert lock_path.exists()
+
+    real_unlink = Path.unlink
+    calls = {"n": 0}
+
+    def flaky(self, *args, **kwargs):
+        if Path(self) == lock_path and calls["n"] < 2:
+            calls["n"] += 1
+            raise PermissionError(32, "file in use")
+        return real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", flaky)
+    lock.release()
+
+    assert calls["n"] == 2, "应重试直到成功"
+    assert not lock_path.exists(), "重试后锁必须真的被删除"
+
+
+def test_concurrent_state_saves_lose_no_updates(tmp_path: Path) -> None:
+    """三个线程各写 15 次，每个线程的计数必须一次不丢。
+
+    批次 E 之前这条测试只断言"读侧拿到的永远是合法 JSON"——那是个弱得多的
+    性质：`os.replace` 本来就不会留半截文件，但**两份改动仍会互相覆盖**。
+    现在每个 writer 都按「读最新 → 改 → 写，冲突则重试」来写（真实调用方的
+    写法），于是这条测试同时锁住了三件事：文件不半截、更新不丢、冲突可重试。
+    """
     path = tmp_path / "state.json"
     StateStore(path).load()
     stop = threading.Event()
@@ -271,12 +305,21 @@ def test_concurrent_state_saves_never_produce_invalid_json(tmp_path: Path) -> No
     def writer(tag: str) -> None:
         store = StateStore(path)
         for index in range(15):
-            state = State(owner=f"writer-{tag}", last_command=f"cmd-{index}")
-            state.advance("S3")
-            try:
-                store.save(state)
-            except Exception as exc:
-                write_errors.append(f"{tag}-{index}: {type(exc).__name__}: {exc}")
+            for _attempt in range(200):  # 冲突就重读重试；上限防止死循环
+                try:
+                    state = store.load()
+                    state.owner = f"writer-{tag}"
+                    state.last_command = f"cmd-{index}"
+                    state.advance("S3")
+                    # 每个 writer 在同一个 dict 里记自己的写入次数——
+                    # 丢更新时这些计数会互相覆盖，是"零丢失"的直接证据
+                    state.rounds[tag] = int(state.rounds.get(tag) or 0) + 1
+                    store.save(state)
+                    break
+                except StateConflict:
+                    continue
+            else:
+                write_errors.append(f"{tag}-{index}: 重试 200 次仍冲突")
                 return
 
     def reader() -> None:
@@ -296,7 +339,7 @@ def test_concurrent_state_saves_never_produce_invalid_json(tmp_path: Path) -> No
     for thread in readers + writers:
         thread.start()
     for thread in writers:
-        thread.join(timeout=60)
+        thread.join(timeout=90)
     stop.set()
     for thread in readers:
         thread.join(timeout=30)
@@ -305,6 +348,8 @@ def test_concurrent_state_saves_never_produce_invalid_json(tmp_path: Path) -> No
     assert not write_errors, write_errors
     final = json.loads(path.read_text(encoding="utf-8"))
     assert final["stage"] == "S3"
+    # 核心断言：45 次写入一次不丢
+    assert final["rounds"] == {"w0": 15, "w1": 15, "w2": 15}, final["rounds"]
 
 
 @pytest.mark.parametrize("workers", [2, 4])

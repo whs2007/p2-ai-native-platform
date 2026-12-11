@@ -149,8 +149,15 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _read_text_retry(path: Path) -> str:
-    """Windows 上读打开可能与并发 os.replace 瞬时冲突，有限重试。"""
+def read_text_retry(path: Path) -> str:
+    """Windows 上读打开可能与并发 os.replace 瞬时冲突，有限重试。
+
+    「原子替换」对**写者**是无感的，对**读者**不是：Windows 在 replace 的瞬间
+    会让目标文件短暂不可打开（`PermissionError` / WinError 32）。所以凡是
+    「高频并发读写的热文件」都必须走这里，而不是 `path.read_text()`——
+    `load_json` 早就这么做了，`engine/backend.py` 重新实现读逻辑时漏掉过一次，
+    表现是 4 进程并发下偶发 `PermissionError` 直接把命令打崩。
+    """
     for attempt in range(_REPLACE_MAX_ATTEMPTS):
         try:
             return path.read_text(encoding="utf-8")
@@ -159,6 +166,10 @@ def _read_text_retry(path: Path) -> str:
                 raise
             time.sleep(_REPLACE_BACKOFF_S * (2**attempt))
     raise AssertionError("unreachable")  # pragma: no cover
+
+
+#: 兼容旧调用点（私有名曾被直接引用）
+_read_text_retry = read_text_retry
 
 
 def load_json(path: Path, default: Any = None) -> Any:

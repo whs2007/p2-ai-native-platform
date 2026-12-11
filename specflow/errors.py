@@ -93,6 +93,47 @@ class SchemaVersionError(NeedsHuman):
     """
 
 
+class StateConflict(GateBlocked):
+    """状态写入冲突：磁盘上的 revision 已不是本次修改所基于的那一版。
+
+    为什么是 2 而不是 3：冲突意味着"对方先写了一步，你手上这份已经过期"，
+    **重新执行一次就能成功**（读新状态、再改、再写），不需要人工提供信息或
+    解锁——所以它属于"规则拒绝当前这次操作"（2），而不是"需人工介入"（3）。
+    `LockBusy` 是 3，因为等不到锁说明有进程卡住了，需要人去看。
+    """
+
+    exit_code = 2
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        expected: int = 0,
+        actual: int = 0,
+        payload: dict[str, Any] | None = None,
+        hint: str | None = None,
+    ) -> None:
+        super().__init__(message, hint=hint)
+        #: 盘上当前 revision
+        self.expected = expected
+        #: 本次修改所基于的 revision
+        self.actual = actual
+        self.payload = dict(payload or {})
+
+    def render(self) -> str:
+        lines = [self.message]
+        # 给出"谁改的"线索：没有这些，用户只能看到一句"冲突了"而无从判断
+        stamp = str(self.payload.get("updated_at") or "-")
+        command = str(self.payload.get("last_command") or "-")
+        lines.append(f"  盘上版本：rev={self.expected}（updated_at={stamp}，last_command={command}）")
+        lines.append(f"  本次基于：rev={self.actual}")
+        if self.hint:
+            lines.append(f"提示：{self.hint}")
+        else:
+            lines.append("提示：重新执行该命令即可（会先读取最新状态）。若反复冲突，说明有其它进程正在写。")
+        return "\n".join(lines)
+
+
 class LLMError(SpecflowError):
     pass
 

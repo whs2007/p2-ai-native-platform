@@ -284,7 +284,8 @@ p2-ai-native-platform/
 - **降级态不判门控**：`SKILL.md` 解析失败时 hooks 只做展示并 `gate=skip`（原因写入 meta），硬门控走 `specflow run`；内置降级表与契约的一致性由 `doctor → stage_defs_consistency` 锁定，但双事实源未彻底消除。
 - **OCR 与静态检查边界**：`local` 的 `docs_ocr` 走三级可插拔链——同名 `.ocr.txt` sidecar 优先 → 配置 `SPECFLOW_OCR_CMD` 时调用外部 OCR CLI（如 tesseract）→ 两者都没有则明确 `unsupported`，不猜、不编文本；不内置图像模型（零运行时依赖约束）。`oss` 档位没有等价能力，直接报 `unsupported`；`agents/static_check.py` 只做 AST 语法与高风险调用检测，不等价完整 ruff/mypy。
 - **组织知识库默认关闭**：避免未经显式同意写用户主目录；`SPECFLOW_ORG_ENABLED=1` / `SPECFLOW_ORG_DIR` / `PLATFORM_MODE=local` 任一可开启。
-- **并发**：产物写有 `O_CREAT|O_EXCL` 单文件锁，组织库发布有跨进程 O_EXCL 锁 + CAS 版本校验；仍不做多人权限体系与分支冲突自动合并。
+- **并发写是「单机 CAS」，不是分布式锁**：`state.json` 的写入从"原子替换"升级为**写入代数 CAS**（`revision`，锁内重读比对，不一致就 `StateConflict` 退出 2，而不是覆盖）。实测：6 进程 × 10 次写，旧实现只留下 15/60 次（**丢 75%，且零报错**），新实现 60/60、检出 57 次冲突并全部重试成功。**边界**：锁是文件锁，只在本机成立；跨机协作仍靠 Git，冲突仍靠人裁决，仍不做多人权限体系与分支冲突自动合并。产物写锁（`O_CREAT|O_EXCL`）、组织库 CAS 各自独立，未统一到同一条事务里。
+- **"换存储"是留了口子但没做**：`StateBackend` 协议（`read` / `write` CAS）已抽出，`FileBackend` 是当前唯一实现；换 SQL/对象存储要自己实现并补并发用例，不是改个配置就能多机部署。
 - **企业级配置档边界**：RBAC 是本地策略、幂等是调用级、软超时不强杀子进程、审计链能检测篡改但不能阻止有写权限的人整体重建。
 - **代码级溯源是本地签名**：`.spec/platform/provenance.key`（0600）签发，记录带 `key_id`；`specflow provenance rotate-key` 轮换并把旧钥归档到 `provenance-keys/<kid>.key`（历史记录继续可验），跨机验签需分发归档钥。检测篡改不阻止有写权限者连同密钥重建，不等价 KMS/HSM；关联到产物版本，不做到代码行。
 - **成本闸是本地账本**：`.spec/metrics/cost-*.jsonl` 追加记账，预算在**调用前**判定（超限 exit 2、一次请求都不发）；但价格表要人工填（`specflow cost pricing --write-example`，**故意不预填数字**），未定价的模型只记 token 不记金额、**不阻断**——所以"没配价格表就等于没有预算"。预算累计是单进程内存缓存 + 落盘对账，多进程并发时可能各自少算一小部分；不等价企业计费系统（无配额中心、无分摊结算、无发票口径）。

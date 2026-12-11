@@ -135,6 +135,9 @@ def collect_status(settings: Settings, *, check: bool = False) -> dict[str, Any]
         "stage": state.stage,
         "owner": state.owner,
         "needs_human": state.needs_human,
+        # 写入代数：出现 StateConflict 时，用户能从这里确认"盘上到底是第几版"，
+        # 而不是只看到一句"已被其它进程修改"却无从核对。
+        "revision": int(getattr(state, "revision", 0) or 0),
         "stages": rows,
         "gates": {
             name: {"status": gate.status, "by": gate.by, "note": gate.note}
@@ -148,7 +151,10 @@ def collect_status(settings: Settings, *, check: bool = False) -> dict[str, Any]
 
 def render_status(report: dict[str, Any]) -> str:
     lines: list[str] = []
-    lines.append(f"specflow 阶段状态（当前 {report.get('stage', '?')}，owner {report.get('owner', '?')}）")
+    lines.append(
+        f"specflow 阶段状态（当前 {report.get('stage', '?')}，owner {report.get('owner', '?')}，"
+        f"rev {report.get('revision', 0)}）"
+    )
     lines.append("")
     lines.append("| 阶段 | 命令 | 状态 | 产物 | 门控 |")
     lines.append("|---|---|---|---|---|")

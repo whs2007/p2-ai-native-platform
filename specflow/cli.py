@@ -1209,8 +1209,11 @@ def cmd_init(args: argparse.Namespace, settings: Settings) -> int:
 
     settings.ensure_spec_dirs()
     store = StateStore(settings.state_path)
-    if not settings.state_path.exists() or args.force:
+    if not settings.state_path.exists():
         store.save(State(owner=settings.owner, updated_at=now_iso()))
+    elif args.force:
+        # --force 是"重建"语义：跳过 CAS 校验，否则已有 revision 会让重建必然冲突
+        store.save(State(owner=settings.owner, updated_at=now_iso()), force=True)
     if not settings.artifacts_index_path.exists() or args.force:
         dump_json(
             settings.artifacts_index_path,

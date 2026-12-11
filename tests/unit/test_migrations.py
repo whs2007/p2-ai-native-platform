@@ -65,7 +65,7 @@ def test_detect_reports_pending_step(inited_repo: Path, settings) -> None:
     detection = detect(settings)
     assert detection.repo_version == 1
     assert detection.blocked is None
-    assert [(step["from"], step["to"]) for step in detection.pending] == [(1, 2)]
+    assert [(step["from"], step["to"]) for step in detection.pending] == [(1, 2), (2, 3)]
 
 
 def test_detect_ignores_missing_files(inited_repo: Path, settings) -> None:
@@ -225,7 +225,7 @@ def test_cli_check_json_is_machine_readable(inited_repo: Path, settings) -> None
     _seed_state(settings)
     result = _run(inited_repo, "--check", "--json")
     payload = json.loads(result.stdout)
-    assert payload["pending"][0]["to"] == CURRENT_SCHEMA
+    assert payload["pending"][-1]["to"] == CURRENT_SCHEMA
     assert payload["repo_version"] == 1
 
 

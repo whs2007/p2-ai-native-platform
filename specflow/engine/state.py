@@ -15,10 +15,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from specflow.errors import IllegalTransition, SchemaVersionError
+from specflow.engine.backend import FileBackend, StateBackend, StateSnapshot
+from specflow.errors import IllegalTransition, SchemaVersionError, StateConflict
 from specflow.migrations import CURRENT_SCHEMA
 from specflow.observability import log_event
-from specflow.util import dump_json, now_iso
+from specflow.util import now_iso
 
 #: 阶段顺序（S0A < S0B < S1 < ... < S7），用于 `advance` 的「只进不退」语义
 STAGE_ORDER: tuple[str, ...] = ("S0A", "S0B", "S1", "S2", "S3", "S4", "S5", "S6", "S7")
@@ -67,6 +68,9 @@ class State:
     """阶段 / 产物 / 门控 / 轮次的持久化状态。"""
 
     schema_version: int = CURRENT_SCHEMA
+    #: 写入代数（CAS 比较值）。每成功写一次 +1；load 时从盘上读出，
+    #: save 时作为 `expected` 提交，盘上不是这一版就说明被别人改过。
+    revision: int = 0
     stage: str = "S0A"
     owner: str = "specflow-user"
     artifacts: dict[str, dict] = field(default_factory=dict)
@@ -83,6 +87,7 @@ class State:
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": int(self.schema_version),
+            "revision": int(self.revision),
             "stage": self.stage,
             "owner": self.owner,
             "artifacts": {name: dict(info or {}) for name, info in (self.artifacts or {}).items()},
@@ -128,6 +133,7 @@ class State:
             )
         return cls(
             schema_version=schema_version,
+            revision=_revision_of(data),
             stage=stage,
             owner=str(data.get("owner") or "specflow-user"),
             artifacts=artifacts,
@@ -257,11 +263,26 @@ def _int_map(raw: Any) -> dict[str, int]:
     return result
 
 
-class StateStore:
-    """`.spec/state.json` 的读写入口（原子写）。"""
+def _revision_of(data: Mapping[str, Any]) -> int:
+    """取写入代数；缺失/非法一律 0（v2 及更早的数据没有这个字段）。"""
+    try:
+        return max(0, int(data.get("revision") or 0))
+    except (TypeError, ValueError):
+        return 0
 
-    def __init__(self, path: Path) -> None:
+
+class StateStore:
+    """`.spec/state.json` 的读写入口（跨进程 CAS 写）。
+
+    写入语义从「原子替换」升级为「原子替换 + 写入代数校验」（批次 E）：
+    `save()` 带上 load 时读到的 `revision`，盘的版本已变则抛 `StateConflict`
+    而不是覆盖。详见 `specflow/engine/backend.py` 的模块文档。
+    """
+
+    def __init__(self, path: Path, *, backend: StateBackend | None = None) -> None:
         self.path = Path(path)
+        #: 存储后端。默认文件实现；换 SQL/对象存储只替换这里，上层调用点不动。
+        self.backend: StateBackend = backend or FileBackend(self.path)
         self._state: State | None = None
         #: 上一次 `load()` 若发现损坏并隔离，这里记录隔离文件路径（供 doctor/演练断言）
         self.last_recovery: Path | None = None
@@ -270,35 +291,31 @@ class StateStore:
     # 读写
     # ------------------------------------------------------------------ #
     def load(self) -> State:
-        if self.path.is_file():
-            payload, quarantine = self._read_or_quarantine()
-            self.last_recovery = quarantine
-            state = State.from_dict(payload)
-        else:
+        try:
+            snapshot = self.backend.read()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            # 只隔离"内容坏了"。OSError（路径成目录、权限、盘掉线）不在这里兜：
+            # 那不是数据损坏，静默给一个空状态会让人以为进度丢了并重建。
+            self.last_recovery = self._quarantine(f"读取失败：{exc}")
+            snapshot = StateSnapshot({}, 0, False)
+
+        if not snapshot.exists:
             state = State(owner="specflow-user", updated_at=now_iso())
-            dump_json(self.path, state.to_dict())
+            try:
+                state.revision = self.backend.write(state.to_dict(), 0)
+            except StateConflict:
+                # 「首次创建」是幂等的：别的进程先建好了，用它的结果即可，
+                # 不该因为"两个人同时 init"就报冲突。
+                snapshot = self.backend.read()
+                state = State.from_dict(snapshot.payload)
+        else:
+            state = State.from_dict(snapshot.payload)
         self._state = state
         return state
 
     # ------------------------------------------------------------------ #
     # 损坏隔离：宁可留下现场，也不能把进度静默清零
     # ------------------------------------------------------------------ #
-    def _read_or_quarantine(self) -> tuple[dict[str, Any], Path | None]:
-        """读取 state.json；无法安全解析时隔离原文件并返回空状态。
-
-        为什么不是直接抛错：`state.json` 是每条命令都要读的热路径，
-        抛错会让 `status`/`doctor` 这类只诊断的命令也一起不可用。
-        所以采用「隔离 + 显式告警 + 空白启动」，现场留在
-        `<state>.corrupt-<ts>`，可人工修复后再改回来。
-        """
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
-            return {}, self._quarantine(f"JSON 解析失败：{exc}")
-        if not isinstance(raw, Mapping):
-            return {}, self._quarantine(f"顶层结构应为对象，实际为 {type(raw).__name__}")
-        return dict(raw), None
-
     def _quarantine(self, reason: str) -> Path:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
         target = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
@@ -318,12 +335,13 @@ class StateStore:
         log_event("state.corrupt", level="warning", reason=reason, quarantined=str(target))
         return target
 
-    def save(self, state: State) -> None:
+    def save(self, state: State, *, force: bool = False) -> None:
+        """落盘。`force=True` 跳过版本校验（仅 `init --force` 这类重建场景用）。"""
         if not isinstance(state, State):
             raise IllegalTransition("StateStore.save 只接受 State 实例")
         if state.updated_at == "":
             state.updated_at = now_iso()
-        dump_json(self.path, state.to_dict())
+        state.revision = self.backend.write(state.to_dict(), state.revision, force=force)
         self._state = state
 
     @property

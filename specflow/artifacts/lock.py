@@ -1,6 +1,8 @@
 """跨进程写锁：`.spec/locks/<artifact>.lock`（docs/07 §3.5 / §4.5、docs/04 §8）。
 
-实现：`O_CREAT | O_EXCL` 原子创建，**失败不重试不等待**，直接 `LockBusy`（退出码 3）。
+实现：`O_CREAT | O_EXCL` 原子创建。默认**失败不重试不等待**，直接 `LockBusy`
+（退出码 3）——产物写锁是「有人正在写这份产物」的信号，等着不如让人看见。
+状态写入（`engine/backend.py`）是内循环，传 `wait_s>0` 时才带退避重试。
 TTL 120s；过期允许抢占，旧锁改名为 `<artifact>.lock.stale.<ts>` 留证。
 只写者（CLI / runner）加锁，Hooks 只读不加锁。
 """
@@ -9,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import socket
 import time
 from datetime import datetime, timedelta
@@ -31,12 +34,16 @@ class FileLock:
         owner: str,
         session_id: str,
         ttl_s: int = 120,
+        wait_s: float = 0.0,
     ) -> None:
         self.path = Path(path)
         self.artifact = artifact
         self.owner = owner
         self.session_id = session_id
         self.ttl_s = max(1, int(ttl_s))
+        #: 等锁上限（秒）。0 = 不等待，抢不到立刻 `LockBusy`（产物写锁的既有语义）。
+        #: 状态写入传正数：它处在外层重试循环里，抢不到锁就报错会让并发退化成"全失败"。
+        self.wait_s = max(0.0, float(wait_s))
         self._acquired = False
         self.info: dict[str, Any] | None = None
 
@@ -44,15 +51,36 @@ class FileLock:
     # 获取 / 续期 / 释放
     # ------------------------------------------------------------------ #
     def acquire(self) -> None:
+        """抢锁；`wait_s>0` 时在期限内退避重试，超时仍抛 `LockBusy`。"""
+        deadline = time.monotonic() + self.wait_s
+        while True:
+            try:
+                self._acquire_once()
+                return
+            except LockBusy:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise
+                # 抖动而非固定间隔：多个等待者同时醒来会反复撞车（CI 上真出现过）
+                time.sleep(min(random.uniform(0.01, 0.05), remaining))
+
+    def _acquire_once(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = self._new_payload()
         text = json.dumps(payload, ensure_ascii=False)
-        for _attempt in range(2):
+        for _attempt in range(3):
             try:
                 handle = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | _O_BINARY, 0o644)
-            except FileExistsError:
+            except (FileExistsError, PermissionError):
+                # Windows 上「锁文件正在被持有者删除」时，O_EXCL 创建返回的是
+                # ERROR_ACCESS_DENIED（PermissionError）而不是 ERROR_FILE_EXISTS，
+                # 于是"抢锁"会抛出一个看起来像权限问题的异常把命令打崩。两种
+                # 异常都按"锁可能已存在"处理，具体是哪种由下面重新读文件来判断。
                 existing = self._read()
                 if existing is None:
+                    if not self.path.exists():
+                        # 锁已被删除，只是窗口没关上：立刻重试创建，别报 busy
+                        continue
                     # 锁文件在但读不出内容：持有者可能正夹在「O_EXCL 创建」
                     # 与「写入 payload」之间，也可能上次进程恰好死在中间。
                     # 不偷活人的锁——CI ubuntu 真出现过空锁被当过期抢走、
@@ -93,14 +121,36 @@ class FileLock:
         self.info = payload
 
     def release(self) -> None:
-        """释放；锁不存在不报错（`finally` 里安全调用）。"""
+        """释放；锁不存在不报错（`finally` 里安全调用）。
+
+        **必须重试**：Windows 上别的进程恰好正在 `read_text` 这个锁文件时，
+        `unlink` 会抛 `PermissionError`。原实现把这个异常吞掉直接返回，锁文件于是
+        残留到 TTL 到期——高频并发下表现为别人干等一整个 TTL 再抢，看起来像死锁
+        （实测 4 进程 × 10 次写会卡到 180s 超时）。
+
+        重试仍失败时**留事件**：锁没删掉会拖慢后来者，这种"看起来释放了、其实没释放"
+        必须能被看见，不能悄悄算了。
+        """
         self._acquired = False
-        try:
-            self.path.unlink()
-        except FileNotFoundError:
-            return
-        except OSError:  # pragma: no cover - 权限等异常不阻塞主流程
-            return
+        for attempt in range(20):
+            try:
+                self.path.unlink()
+                return
+            except FileNotFoundError:
+                return
+            except OSError:
+                if attempt == 19:
+                    from specflow.observability import log_event
+
+                    log_event(
+                        "lock.release_failed",
+                        level="warning",
+                        artifact=self.artifact,
+                        path=str(self.path),
+                        detail="锁文件未能删除，将在 TTL 到期后被下一个写者回收",
+                    )
+                    return
+                time.sleep(0.005)
 
     @property
     def acquired(self) -> bool:

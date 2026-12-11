@@ -62,6 +62,11 @@ def _bump_failure(settings: Any, state_store: Any, slug: str) -> int:
         failures[slug] = count
         data["gate_failures"] = failures
         data["updated_at"] = now_iso()
+        # 兜底写入也必须推进 revision：否则盘上的代数原地不动，别的进程拿着
+        # 「看起来还匹配」的 expected 就能把这里的计数覆盖掉，CAS 形同失效。
+        # 这条路径本身仍是 unsynchronized 的（它存在的前提就是 StateStore 用不了），
+        # 只能保证「代数单调」，不能保证「零丢失」——边界写在这里，不含糊。
+        data["revision"] = int(data.get("revision") or 0) + 1
         try:
             dump_json(Path(settings.state_path), data)
         except OSError:  # pragma: no cover - 只读环境

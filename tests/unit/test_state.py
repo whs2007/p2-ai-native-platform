@@ -43,6 +43,7 @@ def test_load_missing_creates_default_file(tmp_path: Path) -> None:
     payload = json.loads(store.path.read_text(encoding="utf-8"))
     assert set(payload) == {
         "schema_version",
+        "revision",
         "stage",
         "owner",
         "artifacts",

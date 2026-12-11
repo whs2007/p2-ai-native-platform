@@ -64,7 +64,7 @@ __all__ = [
 SCHEMA_KEY = "schema_version"
 
 #: 当前程序支持的最高数据版本。提升此值必须同时注册一条迁移。
-CURRENT_SCHEMA = 2
+CURRENT_SCHEMA = 3
 
 #: 逻辑文件名 → `Settings` 上的路径属性（迁移层不直接依赖 Settings，便于纯函数测试）
 FILE_STATE = "state"
@@ -146,12 +146,52 @@ def _migrate_1_to_2(files: dict[str, dict[str, Any] | None]) -> list[str]:
     return changes
 
 
+def _migrate_2_to_3(files: dict[str, dict[str, Any] | None]) -> list[str]:
+    """v2 → v3：引入写入代数 `revision`（批次 E 的 CAS 比较值）。
+
+    为什么这个"只是加一个字段"的改动也要占一个版本号：
+
+    - v2 的 `state.json` 没有 `revision`，读取侧一律当 0。此时若两个进程先后写入，
+      第二个进程的 `expected=0` 与盘上的 0 相等，**冲突检测被静默绕过**；
+    - 只有把字段显式写进文件并把版本号抬到 3，才能区分"这份数据从未被 CAS 管理过"
+      与"这份数据已纳入 CAS、当前 revision 就是 0"。
+
+    换句话说：**不升版本就等于给老仓库留一个"检测不到冲突"的后门**。迁移本身只补
+    一个 0，价值在版本号所表达的语义，而不是那行赋值。
+
+    索引文件没有写入代数的概念（它是派生产物，可由 `index` 命令重建），只跟版本号。
+    """
+    changes: list[str] = []
+
+    state = files.get(FILE_STATE)
+    if isinstance(state, dict):
+        if "revision" not in state:
+            state["revision"] = 0
+            changes.append(f"{FILE_STATE}:revision 初始化为 0")
+        else:
+            changes.append(f"{FILE_STATE}:revision 已存在（{state.get('revision')}），保持不变")
+        state[SCHEMA_KEY] = 3
+        changes.append(f"{FILE_STATE}:{SCHEMA_KEY}=2→3")
+
+    index = files.get(FILE_INDEX)
+    if isinstance(index, dict):
+        index[SCHEMA_KEY] = 3
+        changes.append(f"{FILE_INDEX}:{SCHEMA_KEY}=2→3")
+
+    return changes
+
+
 #: 目标版本 → 迁移。键必须是连续整数，`plan()` 会校验链路完整性。
 MIGRATIONS: dict[int, Migration] = {
     2: Migration(
         to_version=2,
         summary="产物记录规范化：hash 小写、补 stage、补 updated_at",
         apply=_migrate_1_to_2,
+    ),
+    3: Migration(
+        to_version=3,
+        summary="引入写入代数 revision（并发写冲突检测的前提）",
+        apply=_migrate_2_to_3,
     ),
 }
 

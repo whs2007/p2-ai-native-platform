@@ -7,6 +7,20 @@
 
 ### 新增
 
+- **并发写冲突检测（M1 · 服务端化第一刀）**：`state.json` 的写入从"原子替换"升级为**写入代数 CAS**。
+  新增 `specflow/engine/backend.py`（`StateBackend` 协议 + `FileBackend`）：`save()` 在跨进程文件锁内
+  重读盘上 `revision`，与我方基于的版本比对，不一致抛 `StateConflict`（退出码 2）而不是覆盖；一致则写并 +1。
+  同进程并发用线程锁、跨进程用文件锁，两层顺序固定不互等。
+  `State` 增 `revision` 字段（`schema_version` 2→3，迁移只补一个 0，**价值在版本号表达的语义**：
+  不升版本，老数据没有 `revision`，两个写者的 `expected` 都是 0，冲突检测会被静默绕过）。
+  `specflow status` 输出 `rev N`，冲突时可核对盘上代数。
+- **并发缺陷两处修复（Windows 特有）**：① `FileLock.release()` 遇"锁文件正被读"会静默失败，
+  锁残留到 TTL 导致别人干等（实测 6 进程 × 10 次写从 1s 退化成 180s 超时）；改为带重试并留事件
+  `lock.release_failed`。② `os.open(O_CREAT|O_EXCL)` 在"文件正在被删"时返回 `PermissionError`
+  而非 `FileExistsError`，原来会直接把命令打崩；现按"锁可能已存在"重新判断，必要时重试创建。
+- **读侧抗 `os.replace` 竞争**：`util.read_text_retry` 公开化（`load_json` 一直在用，新代码重写读逻辑时漏过），
+  `FileBackend.read()` 改走它——Windows 上 replace 的瞬间读者会拿到 `PermissionError`。
+
 - **成本硬闸与租户计量（M2）**：新增 `specflow/costs.py` —— 在唯一的 LLM 出口 `get_llm()` 外包一层
   `CostGuard`，每次调用**前**用「账本累计 + 本次预估」判定日/月预算，超限抛 `BudgetExceeded`
   （退出码 2，**一次请求都不发**），调用后按真实 usage 落 `.spec/metrics/cost-<date>.jsonl`。
@@ -49,6 +63,11 @@
 
 ### 变更（需注意）
 
+- **数据版本升到 v3，需要跑一次 `specflow migrate`**：`State` 增加 `revision`（写入代数）+ `schema_version` 2→3。
+  老仓库仍可正常读写（缺字段按 0 处理），但 `migrate --check` / `doctor` 会提示待迁移；
+  迁移只补 `revision: 0` 与版本号，**无破坏性改写**，且先备份到 `.spec/backup/migrate-<ts>/`。
+- **`StateStore.save()` 现在可能抛 `StateConflict`**：以前"后写者静默覆盖先写者"，现在会拒绝。
+  调用方正确写法是「冲突 → `load()` 重读 → 改 → 再 `save()`」。`init --force` 走 `force=True` 跳过校验。
 - **`get_llm()` 的返回值多了一层包装**：现在返回 `CostGuard`（内层才是 `OpenAICompatClient` /
   `MockLLM`）。按协议调用 `complete()` 的代码不受影响；若有人做 `isinstance` 判定或直接读客户端私有属性，
   需改用 `.inner`。`SPECFLOW_COST=0` 可退回裸客户端；测试注入的替身（`set_llm_for_tests`）不包装。
