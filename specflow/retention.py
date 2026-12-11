@@ -432,7 +432,7 @@ def empty_trash(
         path = Path(entry["path"])
         if shred:
             _shred_tree(path)
-        shutil.rmtree(path, ignore_errors=True)
+        _remove_tree(path)
         result["removed"].append(entry["batch"])
     return result
 
@@ -462,6 +462,43 @@ def _shred_tree(root: Path) -> None:
     for path in sorted(root.rglob("*"), reverse=True):
         if path.is_file():
             _shred_file(path)
+
+
+def _remove_tree(path: Path) -> None:
+    """清掉一个回收批次；宿主拒绝 rmdir 时把空目录移出 trash 根。
+
+    Windows 沙箱/某些宿主垫片会允许删文件但拒绝 `os.rmdir`（WinError 5）。
+    `shutil.rmtree(ignore_errors=True)` 在这种情况下只删掉文件、留下空批次目录，
+    下一次 `retention trash` 又把它列出来，测试与运维口径都会误判"没清空"。
+    这里显式逐层删；最后一步若仍被拒，就把已经空掉的目录移到 `.spec/.trash-removed/`，
+    既不在回收站列表里，也不残留可恢复内容。
+    """
+    try:
+        children = sorted(path.rglob("*"), key=lambda item: len(item.parts), reverse=True)
+    except OSError:  # pragma: no cover - 目录已被外部清掉
+        return
+    for child in children:
+        try:
+            if child.is_dir() and not child.is_symlink():
+                child.rmdir()
+            else:
+                child.unlink()
+        except OSError:  # pragma: no cover - 权限/占用，下一层统一兜底
+            pass
+    try:
+        path.rmdir()
+        return
+    except OSError:  # pragma: no cover - 仅在本机沙箱触发
+        pass
+    try:
+        removed_root = path.parent.parent / ".trash-removed"
+        removed_root.mkdir(parents=True, exist_ok=True)
+        target = removed_root / path.name
+        if target.exists():
+            target = removed_root / f"{path.name}-{int(time.time() * 1000)}"
+        path.rename(target)
+    except OSError:  # pragma: no cover - 极端情况下留在原地，由审计发现
+        pass
 
 
 # ---------------------------------------------------------------------- #

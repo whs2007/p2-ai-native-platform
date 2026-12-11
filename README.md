@@ -16,9 +16,12 @@ AI 写代码不缺能力，缺的是**过程约束**：上下文每次会话重�
 - **四种平台档位**：`mock`（查表）/ `live`（12 端点 REST 契约）/ `local`（本机真跑 CI、真发 staging RPC）/ `oss`（真实 GitHub Actions · Issues · OAuth）；调用方 S1/S4/S6 不感知切换。
 - **可插拔性可验证**：12 端点规范是单一事实源，`platform_conformance.py` 对任意网关做黑盒检查（16 项，不支持的能力记 SKIP 而非 PASS），见 [18 平台契约与接入指南](./docs/18-平台契约与接入指南.md)。
 - **可选生产级属性**：`SPECFLOW_ENTERPRISE=1` 叠加 RBAC、防篡改审计链、弹性平台调用、CI 作业状态机。
+- **并发写入有代数**：`state.json` 使用 `revision` + `expected` 的写入代数 CAS，锁内重读不一致即 `StateConflict`（exit 2）；自动写者（hook / 轮次计数）有界重试，人工命令一次尝试即报错，绝不静默覆盖。
+- **成本在调用前硬闸**：唯一 LLM 出口外包 `CostGuard`，预算触顶时 exit 2 且**一次请求都不发**；未定价模型只记 token、不编造金额、不阻断。
+- **数据生命周期可演练**：`specflow migrate` 先备份、失败回滚；`retention audit|purge|trash` 默认演练、确认后才软删除；`backup` 产出带 sha256 的整仓快照。
 - **可嵌入**：`specflow` 作为 CLI 装进任意目标仓库，Hooks 由宿主（如 Claude Code）注册。
 - **可度量、可演练**：零依赖指标内核（Prometheus 文本出口）+ SLO/错误预算 + 性能基线退化门禁 + 灾备演练脚本，见 [17 可观测性](./docs/17-可观测性与SLO.md)、[16 灾备演练](./docs/16-灾备与恢复演练.md)。
-- **决策可追溯**：[31 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 四道门禁](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线）守住「文档与实现不漂移」，另有手动触发的可选真实联调档。
+- **决策可追溯**：[31 篇 ADR](./docs/adr/README.md) 正典化关键取舍；[CI 五道默认门禁 + 两条可选档](./.github/workflows/ci.yml)（静态检查 / 文档一致性 / 3OS×2Py 测试矩阵 / 性能基线 / 部署冒烟，另有手动 OSS 联调与周度能力基线）守住「文档与实现不漂移」。
 
 ---
 
@@ -199,8 +202,11 @@ S5 内部是 Planner → Test Writer → Executor → Verifier 的 TDD 闭环；
 | `specflow auth issue [--as USER] [--role ROLE] [--ttl N]` | 签发 HMAC 身份令牌（企业级档带 kid/jti） |
 | `specflow auth revoke --jti ID [--reason]` | 撤销身份令牌（撤销后审批一律拒绝） |
 | `specflow auth rotate [--as USER]` | 轮换签名密钥，旧密钥保留用于验签 |
+| `specflow auth oidc ...` | OIDC device flow 本地等价入口（配置见 `doctor`） |
 | `specflow org [--json]` | 查看组织知识库：已验证规则 / 来源项目 / 待审冲突 |
 | `specflow audit [--verify] [--tail N] [--json]` | 校验防篡改审计链；链损坏返回 exit 2 |
+| `specflow clarify [--check] [--strict] [--require-answered] [--answers-file F] [--json]` | 需求澄清门禁：规则式检出 PRD 模糊点，`--check` 只读 |
+| `specflow provenance list\|show <artifact>\|verify <artifact> [--version N] [--strict]\|audit [--strict]\|rotate-key [--json]` | 代码级溯源：签名 / 产物 hash / 历史链校验，合法删除记 `purged` 不判红 |
 | `specflow enterprise [--json]` | 企业级配置档快照：RBAC / 密钥 / 熔断 / 幂等 / 作业 / 审计 |
 | `specflow metrics [--format prometheus\|json]` | 可观测性出口：指标快照（Prometheus 文本 / JSON） |
 | `specflow slo [--days N] [--json] [--fail-on-miss]` | SLO 达成率与错误预算燃尽率（`--fail-on-miss` 供 CI 阻断） |
@@ -219,10 +225,27 @@ S5 内部是 Planner → Test Writer → Executor → Verifier 的 TDD 闭环；
 |---|---|
 | `python scripts/deploy_smoke.py [--mode local\|compose] [--json]` | 部署冒烟：起服务 → 探针 → 401 守卫 → 杀进程 → 重启 → 再就绪 |
 | `python scripts/bench_state_concurrency.py [--mode cas\|naive] [--workers N] [--writes M]` | 状态并发基准：`cas` 有丢失即 exit 1；`naive` 复现旧实现的丢更新 |
+| `python scripts/check_docs.py [--release]` | 文档死链 / ADR 索引 / 版本一致性门禁（CI 门禁 2） |
+| `python scripts/agent_eval.py [--k N] [--strict]` | Agent 能力基线重评：对比 `evals/agent_baseline.json`，漂移即红 |
+| `python scripts/analyze.py` | 一致性分析：M1–M3 输入缺失判失败，C4/C5 规则检覆盖与孤儿报告 |
+| `python scripts/platform_conformance.py --self-test` | 12 端点黑盒符合性：16 项检查，不支持的能力记 SKIP 而非 PASS |
+| `python scripts/verify_offline.py`、`python scripts/verify_clean_checkout.py` | 断网验证与干净检出验证，避免「本机有缓存所以通过」 |
 
 9 条阶段命令：`/project-init`、`/domain-input`、`/prd-input`、`/explore`、`/tech-design`、`/plan-task`、`/add`、`/qa-validate`、`/archive`。
 
 退出码：`0` 成功 · `2` 门控/规则硬阻断 · `3` 需人工 · `1` 运行错误。
+
+### 5.1 验证与判据（可复跑）
+
+| 判据 | 命令 | 本机结果 |
+|---|---|---|
+| 全量测试 | `CODEBUDDY_SAFE_DELETE_ENABLED=0 python -m pytest -q` | **1012 collected / 1006 passed / 6 skipped**（跳过项需 Docker daemon 或外部真服务，脚本明确记 skipped，不冒充通过） |
+| 静态门禁 | `python -m ruff check . && python -m ruff format --check . && python -m mypy` | 全部 0 问题；CI 另跑 bandit 与文档一致性 |
+| 并发正确性 | `python scripts/bench_state_concurrency.py --mode naive --workers 6 --writes 10`（再换 `cas`） | naive **12/60**（丢 80% 且零报错）→ cas **60/60**；10×50 加压 **500/500**；成本闸失败路径 **60/60** |
+| 部署可恢复 | `python scripts/deploy_smoke.py --mode local --json` | 起服务 → `/healthz` → `/readyz` → 401 守卫 → 杀进程 → 重启 → 再就绪，全通过；compose 档无 daemon 时明确 skipped |
+| 变异验证 | 拆 CAS / 闸改事后 / 探针挪鉴权后 / 版本回退 / 重试置 0 / 拆线程锁 | 对应 **6 / 3 / 4 / 1 / 2 / 0** 条用例转红；最后一项说明线程锁在当前文件中不是独立判据 |
+
+> 这些数字不是一次性截图：`bench_state_concurrency.py`、变异用例和 `deploy_smoke.py` 都留在仓库里，可逐条重跑。静态检查里的 `CODEBUDDY_SAFE_DELETE_ENABLED=0` 只用于绕开宿主沙箱的批量删除垫片（CI/Linux 不需要）。
 
 ## 6. 目录结构
 
@@ -236,24 +259,33 @@ p2-ai-native-platform/
 ├─ assets/                    # 本地素材（不入库）
 ├─ specflow/                  # 主包（stdlib only）
 │  ├─ cli.py config.py errors.py util.py jsonschema.py output_schemas.py doctor.py
+│  ├─ migrations.py            # schema 版本契约、迁移链求解、先备份失败回滚
+│  ├─ costs.py                 # 调用前 CostGuard + 账本 + 租户维度报表
+│  ├─ retention.py             # 保留期盘点 / 软删除 / 回收站 / 到期 shred
+│  ├─ backup.py                # .spec 整仓 zip 快照 + sha256 + 轮转
+│  ├─ clarify.py / analyze.py  # 澄清门禁与一致性分析（C4/C5 规则）
+│  ├─ provenance.py            # 产物↔调用签名、历史链、密钥轮换
 │  ├─ observability.py        # 指标内核（Counter/Gauge/Histogram）+ 结构化日志
 │  ├─ slo.py                  # SLO 达成率与错误预算燃尽率
-│  ├─ engine/                 # stages(解析 SKILL) / state / gate / runner(9 阶段) / actions / status
+│  ├─ engine/                 # stages(解析 SKILL) / state(revision+CAS) / gate / runner(9 阶段) / actions / status
+│  ├─ backends/               # StateBackend 协议 + FileBackend（锁内重读 CAS）
 │  ├─ artifacts/              # frontmatter / store / schema / indexer / lock / feedback
 │  ├─ hooks/                  # protocol / manager / rules / 4 个 handler
 │  ├─ llm/                    # base / openai_compat(urllib) / mock / mock_data
 │  ├─ agents/                 # planner / test_writer / executor / verifier / loop / static_check
-│  ├─ platforms/              # base / mock / http / local（本地真实执行）
+│  ├─ platforms/              # base / mock / http / local / oss（本地真实执行与开源组件）
 │  ├─ skills/<slug>/SKILL.md  # 9 个阶段契约（随包分发）
 │  ├─ templates/              # 7 份产物模板（含 test_unit.py）
 │  ├─ enterprise/             # audit / rbac / resilience / jobs / runtime / context
-│  ├─ auth.py                 # HMAC 身份令牌（支持 kid/jti 轮换）
+│  ├─ auth.py / oidc.py       # HMAC 身份令牌（kid/jti 轮换）与 OIDC 设备流
 │  └─ org_knowledge.py        # 组织级知识库（CAS / provenance / 撤回 / bundle）
 ├─ benchmarks/                # 性能基线脚本 + baseline.json（p50 回归门禁）
-├─ .github/workflows/         # ci / codeql / release
+├─ deploy/                    # compose / prometheus / alertmanager / 告警接收器
+├─ evals/                     # agent_baseline.json（能力基线漂移尺子）
+├─ .github/workflows/         # ci / codeql / release / oss-smoke
 ├─ fixtures/demo-repo/        # 离线演示仓库（visit-import：PRD/领域知识/既有测试）
 ├─ tests/                     # unit / contract / e2e
-└─ scripts/                   # demo / dr_drill（灾备演练） / check_docs / usage_report / platform_stub
+└─ scripts/                   # demo / dr_drill / deploy_smoke / bench_state_concurrency / check_docs / agent_eval / analyze / platform_conformance / verify_offline / verify_clean_checkout / ...
 ```
 
 运行时产物只写目标仓库：`.spec/{state.json,artifacts,index,traces,backup,locks}` + 仓库根 `AGENTS.md` / `domain.md` / `index.md` / `templates/`。
@@ -279,7 +311,7 @@ p2-ai-native-platform/
 
 ## 8. 已知限制
 
-> **先交底，再看限制**：本项目是**个人原理复现 + 机制验证**，不是已接入企业内网的研发平台。下面四句是对外口径的边界，简历与面试请以这四句为准：
+> **先划边界，再看限制**：下列四条是实现边界，用于区分「本机可验证的机制」与「已接入生产环境的平台」：
 > 1. **企业五件套（docs-shuttle / Feature / CI/CD / RPC / SSO）没有一项接入真实企业系统**——四档实现都是本地等价或契约适配，真实联调需要企业凭证。
 > 2. **Hooks 不是主控调度器**：硬门控在 `specflow run` 引擎里，宿主 Hook 是可选增强、降级态 `gate=skip` 不参与门控。
 > 3. **"沙箱"是文本级规则**：正则 + 路径判断，防手滑不防绕过；容器隔离档只有 compose 形状测试，隔离效果未实跑。

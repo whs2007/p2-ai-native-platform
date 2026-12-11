@@ -86,6 +86,9 @@
 
 ### 修复
 
+- **`retention trash --empty` 在拒绝 `rmdir` 的宿主里留下空批次**：Windows 沙箱/垫片允许删文件但拒绝删目录时，
+  `shutil.rmtree(ignore_errors=True)` 只清掉文件，空批次仍被 `trash` 列出来（3 条用例红）。
+  改为逐层删文件与空目录；最后一步仍被拒就把空目录移到 `.spec/.trash-removed/`，回收站列表归零，且无残留可恢复内容。
 - **`specflow --version` / `/healthz` 报旧版本**：`v3.4.1` 的 tag 与 `pyproject.toml` 都是 3.4.1，
   但包内 `__version__` 仍停在 3.4.0，对外报的是一个**看起来正确**的旧版本。已同步，并加一致性用例。
 - **hook 兜底写会绕过 CAS**：`_bump_failure` 原先 `except Exception` 全兜，`StateConflict` 也落进
