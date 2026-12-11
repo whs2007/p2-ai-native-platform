@@ -40,8 +40,8 @@ __all__ = [
     "aggregate",
     "bind_cost_context",
     "current_cost_context",
-    "evaluate_budget",
     "estimate_call",
+    "evaluate_budget",
     "load_price_table",
     "price_table_template",
     "set_cost_context",
@@ -65,7 +65,7 @@ _UNIT_DIVISOR = {
 # ---------------------------------------------------------------------- #
 #: 用 ContextVar 传递维度，而不是往 LLMClient.complete 签名里加参数——
 #: 协议一改，所有实现和替身都得跟着改；而记账维度属于横切关注点。
-_CONTEXT: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
+_CONTEXT: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
     "specflow_cost_context", default=None
 )
 
@@ -185,7 +185,9 @@ def _as_price(value: Any) -> float | None:
     return number
 
 
-def _parse_price_pair(raw: Mapping[str, Any], divisor: float, name: str, warnings: list[str]) -> ModelPrice | None:
+def _parse_price_pair(
+    raw: Mapping[str, Any], divisor: float, name: str, warnings: list[str]
+) -> ModelPrice | None:
     prompt_raw = raw.get("prompt_per_1k", raw.get("prompt", raw.get("input")))
     completion_raw = raw.get("completion_per_1k", raw.get("completion", raw.get("output")))
     prompt = _as_price(prompt_raw)
@@ -591,7 +593,7 @@ class CostGuard:
         self.inner = inner
         self.settings = settings
         self.currency = str(getattr(settings, "cost_currency", "CNY") or "CNY")
-        self.ledger = ledger or CostLedger(getattr(settings, "spec_dir"), currency=self.currency)
+        self.ledger = ledger or CostLedger(settings.spec_dir, currency=self.currency)
         self.prices = prices if prices is not None else load_price_table(settings)
         self.budget = budget or Budget(
             daily=_float(getattr(settings, "cost_budget_daily", 0.0)),

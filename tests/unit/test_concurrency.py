@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from specflow.artifacts.lock import FileLock
-from specflow.engine.state import State, StateStore
+from specflow.engine.state import StateStore
 from specflow.enterprise.audit import AuditContention, AuditLog
 from specflow.enterprise.jobs import RUNNING, IllegalJobTransition, JobStore
 from specflow.errors import LockBusy, StateConflict

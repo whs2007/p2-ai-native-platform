@@ -321,8 +321,7 @@ def detect(settings: Any) -> Detection:
             repo_version=worst,
         )
         result.blocked = (
-            f"数据版本 v{worst}（{names}）高于程序支持的 v{CURRENT_SCHEMA}，"
-            "已停止读写以避免静默丢字段。"
+            f"数据版本 v{worst}（{names}）高于程序支持的 v{CURRENT_SCHEMA}，已停止读写以避免静默丢字段。"
         )
         return result
 
@@ -336,8 +335,7 @@ def detect(settings: Any) -> Detection:
 
     try:
         result.pending = [
-            {"from": step.from_version, "to": step.to_version, "summary": step.summary}
-            for step in plan(repo)
+            {"from": step.from_version, "to": step.to_version, "summary": step.summary} for step in plan(repo)
         ]
     except SchemaVersionError as exc:
         result.blocked = exc.message

@@ -282,7 +282,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ret_audit = ret_sub.add_parser("audit", help="盘点超保留期的产物（只读）")
     p_ret_audit.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
     p_ret_audit.add_argument(
-        "--fail-on-expired", action="store_true", default=argparse.SUPPRESS,
+        "--fail-on-expired",
+        action="store_true",
+        default=argparse.SUPPRESS,
         help="存在过期产物时以退出码 2 结束（供 CI 巡检）",
     )
     p_ret_audit.set_defaults(func=cmd_retention, retention_action="audit")
@@ -295,7 +297,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_ret_purge.set_defaults(func=cmd_retention, retention_action="purge")
     p_ret_trash = ret_sub.add_parser("trash", help="查看回收站；--empty 清空到期批次")
     p_ret_trash.add_argument("--empty", action="store_true", help="清空超过 --older-than 天的批次")
-    p_ret_trash.add_argument("--older-than", dest="older_than", type=int, default=30, help="批次保留天数（默认 30）")
+    p_ret_trash.add_argument(
+        "--older-than", dest="older_than", type=int, default=30, help="批次保留天数（默认 30）"
+    )
     p_ret_trash.add_argument("--confirm", action="store_true", help="真正执行删除")
     p_ret_trash.add_argument("--shred", action="store_true", help="删除前用 0 覆写（防取证恢复）")
     p_ret_trash.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
@@ -721,7 +725,6 @@ def cmd_provenance(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
-
 def cmd_migrate(args: argparse.Namespace, settings: Settings) -> int:
     """数据 schema 迁移：检查 / 预演 / 执行（M1，可回滚）。
 
@@ -854,9 +857,7 @@ def cmd_cost(args: argparse.Namespace, settings: Settings) -> int:
                     f"updated_at={table.updated_at or '未标注'}）"
                 )
                 for name, price in sorted(table.models.items()):
-                    print(
-                        f"  {name:<28} 输入 {price.prompt:g}/1K   输出 {price.completion:g}/1K"
-                    )
+                    print(f"  {name:<28} 输入 {price.prompt:g}/1K   输出 {price.completion:g}/1K")
                 if table.wildcard is not None:
                     print(
                         f"  {'* (其余模型)':<28} 输入 {table.wildcard.prompt:g}/1K   "
@@ -899,7 +900,9 @@ def cmd_cost(args: argparse.Namespace, settings: Settings) -> int:
             return 0
         print(f"成本报表 · 按 {by} 聚合 · 最近 {days} 天（货币 {settings.cost_currency}）")
         if not rows:
-            print("  没有账单记录：跑一个阶段后就会有（`specflow cost report` 读 .spec/metrics/cost-*.jsonl）")
+            print(
+                "  没有账单记录：跑一个阶段后就会有（`specflow cost report` 读 .spec/metrics/cost-*.jsonl）"
+            )
             return 0
         header = f"  {'':<22}{'调用':>6}{'输入token':>12}{'输出token':>12}{'金额':>12}{'未定价':>8}"
         print(header)

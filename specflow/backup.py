@@ -26,7 +26,14 @@ from typing import Any
 
 from specflow.util import now_iso
 
-__all__ = ["SnapshotResult", "create_snapshot", "list_snapshots", "prune_snapshots", "restore_hint", "snapshot_dir"]
+__all__ = [
+    "SnapshotResult",
+    "create_snapshot",
+    "list_snapshots",
+    "prune_snapshots",
+    "restore_hint",
+    "snapshot_dir",
+]
 
 #: 打包时一律跳过的目录（相对 .spec）：锁、缓存、以及快照自己的输出目录
 _SKIP_DIRS = {"locks", "cache", "backup/snapshots"}

@@ -38,9 +38,10 @@ import hmac
 import json
 import os
 import secrets
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from specflow.config import Settings
 from specflow.errors import UsageError
@@ -262,7 +263,7 @@ class ProvenanceCall:
         }
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "ProvenanceCall":
+    def from_dict(cls, raw: Mapping[str, Any]) -> ProvenanceCall:
         return cls(
             model=str(raw.get("model") or ""),
             mode=str(raw.get("mode") or ""),
@@ -308,7 +309,7 @@ class ProvenanceRecord:
         return payload
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, Any]) -> "ProvenanceRecord":
+    def from_dict(cls, raw: Mapping[str, Any]) -> ProvenanceRecord:
         return cls(
             artifact=str(raw.get("artifact") or ""),
             artifact_hash=str(raw.get("artifact_hash") or ""),
@@ -400,7 +401,9 @@ def load_history(settings: Settings, artifact: str) -> list[ProvenanceRecord]:
         try:
             raw = json.loads(line)
         except ValueError:
-            records.append(ProvenanceRecord(artifact=artifact, artifact_hash="", created_at=""))  # 占位：损坏链
+            records.append(
+                ProvenanceRecord(artifact=artifact, artifact_hash="", created_at="")
+            )  # 占位：损坏链
             continue
         records.append(ProvenanceRecord.from_dict(raw))
     return records
@@ -455,7 +458,9 @@ def verify(
     if status == "missing":
         return VerificationResult(artifact, False, False, None, False, reasons=(f"无溯源记录：{artifact}",))
     if record is None:
-        return VerificationResult(artifact, False, False, None, False, reasons=(f"溯源记录损坏，无法解析：{artifact}",))
+        return VerificationResult(
+            artifact, False, False, None, False, reasons=(f"溯源记录损坏，无法解析：{artifact}",)
+        )
 
     reasons: list[str] = []
     warnings: list[str] = []
@@ -551,7 +556,7 @@ def audit(settings: Settings, *, names: Sequence[str] | None = None) -> dict[str
     for name in targets:
         try:
             artifact = store.load_or_none(name)
-        except Exception as exc:  # noqa: BLE001 - 单个产物损坏不应中断整批审计
+        except Exception as exc:
             results.append(
                 VerificationResult(
                     artifact=name,
@@ -577,7 +582,7 @@ def audit(settings: Settings, *, names: Sequence[str] | None = None) -> dict[str
                 hash_ok=result.hash_ok,
                 key_known=result.key_known,
                 key_id=result.key_id,
-                reasons=result.reasons + ("产物文件不存在，无法比对当前哈希",),
+                reasons=(*result.reasons, "产物文件不存在，无法比对当前哈希"),
                 warnings=result.warnings,
             )
         results.append(result)

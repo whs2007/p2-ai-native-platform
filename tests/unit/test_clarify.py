@@ -31,7 +31,9 @@ def test_detect_is_deterministic_and_bounded() -> None:
 
 
 def test_clean_spec_not_false_positive() -> None:
-    report = analyze("# PRD\n\n## 背景\nX\n\n## 需求条目\nREQ-01: ...\n\n## 验收标准\n精确阈值\n\n## 范围外\nY")
+    report = analyze(
+        "# PRD\n\n## 背景\nX\n\n## 需求条目\nREQ-01: ...\n\n## 验收标准\n精确阈值\n\n## 范围外\nY"
+    )
     assert report.passed
     assert report.questions == ()
     assert "未检出" in render(report)
@@ -174,4 +176,3 @@ def test_strict_gates_blocks_tech_design_until_answered(inited_repo: Path, setti
     )
     assert blocked.returncode == 2, blocked.stdout + blocked.stderr
     assert "未答复的澄清问题" in blocked.stdout + blocked.stderr
-

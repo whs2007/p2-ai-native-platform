@@ -52,7 +52,7 @@ def probe(url: str, *, timeout: float = 3.0) -> tuple[int, str]:
             return response.status, response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", errors="replace")
-    except Exception as exc:  # noqa: BLE001 - 连接失败也要变成可读结果
+    except Exception as exc:
         return 0, f"{type(exc).__name__}: {exc}"
 
 
@@ -79,7 +79,18 @@ def _env(project: Path) -> dict[str, str]:
 
 def start_web(project: Path, port: int) -> subprocess.Popen[str]:
     return subprocess.Popen(
-        [sys.executable, "-m", "specflow", "web", "--port", str(port), "--token", TOKEN, "--project", str(project)],
+        [
+            sys.executable,
+            "-m",
+            "specflow",
+            "web",
+            "--port",
+            str(port),
+            "--token",
+            TOKEN,
+            "--project",
+            str(project),
+        ],
         cwd=str(project),
         env=_env(project),
         stdout=subprocess.PIPE,

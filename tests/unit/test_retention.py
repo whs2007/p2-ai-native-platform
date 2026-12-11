@@ -73,7 +73,10 @@ def test_policy_reads_default_days_from_file(tmp_path: Path) -> None:
 def test_policy_exact_override_beats_glob(tmp_path: Path) -> None:
     _write_policy(
         tmp_path,
-        {"default_days": 90, "overrides": [{"match": "*.md", "days": 7}, {"match": "design.md", "days": 365}]},
+        {
+            "default_days": 90,
+            "overrides": [{"match": "*.md", "days": 7}, {"match": "design.md", "days": 365}],
+        },
     )
     policy = load_policy(make_settings(tmp_path))
     assert policy.days_for("design.md") == 365
@@ -151,7 +154,6 @@ def test_purge_moves_artifact_backups_and_marker(inited_repo: Path) -> None:
     _make_artifact(inited_repo, age_days=40)
     _make_artifact(inited_repo, age_days=40)  # 第二次写 → 产生 v1 备份
     settings = make_settings(inited_repo)
-    store = ArtifactStore(settings)
     # 先登记到 state / index，验证删除会同步清理
     state_store = StateStore(settings.state_path)
     state = state_store.load()

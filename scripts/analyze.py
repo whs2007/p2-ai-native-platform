@@ -51,7 +51,11 @@ RULES: dict[str, dict[str, str]] = {
     "C2": {"severity": "error", "desc": "任务未挂测试文件", "fix": "为任务补测试文件，遵守测试先行"},
     "C3": {"severity": "error", "desc": "任务未在 TDD 报告中覆盖", "fix": "重跑 /tdd-impl 覆盖该任务"},
     "C4": {"severity": "error", "desc": "tasks.order 漏掉任务", "fix": "把漏掉的任务 id 补进 order"},
-    "C5": {"severity": "warning", "desc": "TDD 报告含 tasks 中不存在的任务", "fix": "核对产物是否来自同一次拆解"},
+    "C5": {
+        "severity": "warning",
+        "desc": "TDD 报告含 tasks 中不存在的任务",
+        "fix": "核对产物是否来自同一次拆解",
+    },
 }
 
 _WINDOWS = os.name == "nt"
@@ -76,7 +80,7 @@ def _appendix(store: ArtifactStore, name: str, findings: list[dict[str, str]]) -
         return None
     try:
         return artifact.appendix() or {}
-    except Exception as exc:  # noqa: BLE001 - 附录损坏要作为缺口报出，不能当空
+    except Exception as exc:
         findings.append(_finding("C0", f"{name} 附录无法解析：{exc}"))
         return None
 
@@ -207,7 +211,9 @@ def analyze_repo(repo: Path) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--repo", type=Path, default=Path.cwd(), help="目标仓库（默认当前目录）")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--strict", action="store_true", help="有 error 级缺口时返回退出码 2")

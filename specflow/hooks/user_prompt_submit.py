@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from specflow.errors import HookError
+from specflow.errors import HookError, StateConflict
 from specflow.hooks import _support
 from specflow.hooks.protocol import HookInput, HookOutcome, block, inject, needs_human
 from specflow.hooks.session_start import stage_status_line
@@ -54,6 +54,24 @@ def _gate_modules() -> tuple[Any, Any, Any, Any]:
 def _bump_failure(settings: Any, state_store: Any, slug: str) -> int:
     try:
         return int(state_store.record_gate_failure(slug))
+    except StateConflict:
+        # store 层已按有界退避重试到上限，仍然冲突 = 有人长时间占着状态。
+        # 此时**绝不能**走下面的兜底直写：那条路径不带锁、不做比对，会把对方刚
+        # 写进去的改动原样盖掉——用"看起来救回来了"换一次静默覆盖，比丢一次计数
+        # 更糟。宁可这次不计数并留事件，让 `doctor` 能看到。
+        from specflow.observability import log_event
+
+        log_event(
+            "state.conflict_unresolved",
+            level="warning",
+            slug=slug,
+            detail="连续失败计数未能写入（冲突重试耗尽），本次不计数以免覆盖其它进程的改动",
+        )
+        data = _support.load_state_dict(settings)
+        failures = data.get("gate_failures")
+        if isinstance(failures, dict):
+            return int(failures.get(slug) or 0)
+        return 0
     except Exception:
         data = _support.load_state_dict(settings)
         failures = data.get("gate_failures")

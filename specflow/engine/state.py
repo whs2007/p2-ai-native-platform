@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import sys
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -381,27 +383,59 @@ class StateStore:
         return self._mutate(lambda state: state.record_gate(name, status, by=by, note=note))
 
     def bump_round(self, stage_id: str) -> int:
-        state = self.state
-        value = state.bump_round(stage_id)
-        self.save(state)
-        return value
+        state = self._mutate(lambda current: current.bump_round(stage_id))
+        return int((state.rounds or {}).get(stage_id) or 0)
 
     def record_gate_failure(self, slug: str) -> int:
-        state = self.state
-        value = state.record_gate_failure(slug)
-        self.save(state)
-        return value
+        box: dict[str, int] = {}
+
+        def apply(state: State) -> None:
+            box["count"] = state.record_gate_failure(slug)
+
+        self._mutate(apply)
+        return int(box.get("count") or 0)
 
     def clear_gate_failures(self, slug: str) -> None:
-        state = self.state
-        state.clear_gate_failures(slug)
-        self.save(state)
+        self._mutate(lambda state: state.clear_gate_failures(slug))
 
     def set_needs_human(self, flag: bool) -> State:
         return self._mutate(lambda state: state.set_needs_human(flag))
 
-    def _mutate(self, callback) -> State:
-        state = self.state
-        callback(state)
-        self.save(state)
-        return state
+    #: 冲突重试次数。**这个数不是拍脑袋定的**：先取 3（≈4 次尝试）跑 4 进程 × 5 次写，
+    #: 实测有 worker 把 4 次机会全撞掉、直接抛 `StateConflict` 崩掉（见留痕批次 12）——
+    #: 说明"毫秒级事务撞不上几次"的直觉是错的：状态写是整文件重写，N 个写者两两冲突。
+    #: 8 次（≈9 次尝试）在 4 进程压测下稳定收敛，最坏退避上限 ~0.7s，仍远短于一次人工重跑。
+    CONFLICT_RETRIES = 8
+    #: 首次退避基数（秒）；指数增长 + 随机抖动，避免两个写者同步重撞。
+    CONFLICT_BACKOFF_S = 0.005
+    #: 单次退避上限（秒）：不让第 N 次退避长到"用户以为卡住了"。
+    CONFLICT_BACKOFF_MAX_S = 0.2
+
+    def _mutate(self, callback, *, retries: int | None = None) -> State:
+        """读-改-写，冲突时**在存储层收敛**（有界重试 + 退避），不把冲突甩给调用方。
+
+        为什么必须在这里重试：
+
+        - CLI 冲突后「重跑一次」是**人**的动作，报错退出没问题；
+        - hook 是**自动写者**，没有人会替它重跑。没有重试时，「冲突被检出」在业务上
+          等价于「这次计数真的丢了」——检测得越准，丢得越准；
+        - 更糟的是 hook 的兜底路径会绕开 CAS 直接写盘，等于自己在冲突时刻把保护关掉。
+
+        重试的代价是可能把「别人改了一半」读到内存，所以每次重试都**重新 load**，
+        回调在新对象上重放（回调只依赖入参，重放安全）。超过次数上限仍抛
+        `StateConflict`：说明不是短时竞争，而是有人长时间占着状态，该让人来看。
+        """
+        attempts = self.CONFLICT_RETRIES if retries is None else max(0, int(retries))
+        state = self.load()
+        for attempt in range(attempts + 1):
+            callback(state)
+            try:
+                self.save(state)
+                return state
+            except StateConflict:
+                if attempt >= attempts:
+                    raise
+                delay = min(self.CONFLICT_BACKOFF_MAX_S, self.CONFLICT_BACKOFF_S * (2**attempt))
+                time.sleep(delay + random.uniform(0, delay))
+                state = self.load()
+        raise IllegalTransition("状态写入重试逻辑异常：循环未返回也未抛出")

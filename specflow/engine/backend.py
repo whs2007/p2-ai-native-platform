@@ -79,7 +79,7 @@ def _thread_lock(key: str) -> threading.Lock:
 class StateSnapshot:
     """一次读取的结果：`payload`（原始 dict）+ `revision`（CAS 比较值）。"""
 
-    __slots__ = ("payload", "revision", "exists")
+    __slots__ = ("exists", "payload", "revision")
 
     def __init__(self, payload: dict[str, Any], revision: int, exists: bool) -> None:
         self.payload = payload

@@ -356,7 +356,7 @@ def purge(
 
     if result["purged"]:
         try:
-            indexer._save(index_data)  # noqa: SLF001 - 与 Indexer 内部同一份契约，重建代价过高
+            indexer._save(index_data)
         except Exception:  # pragma: no cover - 索引清不掉时下次 rebuild 会自愈
             pass
         if changed_state:
@@ -471,7 +471,9 @@ def render_audit(report: Mapping[str, Any]) -> str:
     policy = report["policy"]
     lines = ["保留期盘点"]
     if not policy["enabled"]:
-        lines.append("  策略：未启用（不会删除任何产物；写 .spec/retention.json 或设 SPECFLOW_RETENTION_DAYS）")
+        lines.append(
+            "  策略：未启用（不会删除任何产物；写 .spec/retention.json 或设 SPECFLOW_RETENTION_DAYS）"
+        )
     else:
         lines.append(
             f"  策略：默认 {policy['default_days']} 天，覆盖 {len(policy['overrides'])} 条，"

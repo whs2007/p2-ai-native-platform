@@ -11,12 +11,11 @@ import os
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
+from conftest import hook_env, run_cli
 
-from conftest import hook_env, make_settings, run_cli
 from specflow.engine.backend import FileBackend, StateSnapshot
 from specflow.engine.state import State, StateStore
 from specflow.errors import GateBlocked, StateConflict
@@ -131,7 +130,7 @@ def test_concurrent_first_load_is_idempotent(tmp_path: Path) -> None:
     def boot() -> None:
         try:
             results.append(StateStore(path).load())
-        except BaseException as exc:  # noqa: BLE001 - 测试要看清到底抛了什么
+        except BaseException as exc:
             errors.append(exc)
 
     threads = [threading.Thread(target=boot) for _ in range(4)]
@@ -311,3 +310,97 @@ def test_state_conflict_is_gate_blocked_not_crash() -> None:
     """冲突是"规则拒绝当前这次操作"（2），不是"程序故障"（1）也不是"要人决策"（3）。"""
     assert issubclass(StateConflict, GateBlocked)
     assert StateConflict("x").exit_code == 2
+
+
+# ---------------------------------------------------------------------- #
+# 存储层收敛：自动写者不该靠"人重跑一次"
+#
+# CLI 冲突后重跑是人的动作；hook 没有人在替它重跑。没有存储层重试时，
+# 「冲突被检出」在业务上就等于「这次计数真的丢了」——检测越准，丢得越准。
+# ---------------------------------------------------------------------- #
+class _FlakyBackend:
+    """前 N 次写必冲突（模拟别人抢先写了一步），之后正常。"""
+
+    def __init__(self, failures: int = 1) -> None:
+        self.failures = failures
+        self.writes = 0
+        self._payload: dict = {}
+        self._revision = 0
+
+    def read(self) -> StateSnapshot:
+        return StateSnapshot(dict(self._payload), self._revision, bool(self._payload))
+
+    def write(self, payload: dict, expected: int, *, force: bool = False) -> int:
+        self.writes += 1
+        if self.writes <= self.failures:
+            # 冲突的语义是"盘上已经前进了一步"：revision 必须真的变大，
+            # 否则重试读回来仍是老版本，会陷入无意义的循环
+            self._revision += 1
+            self._payload = {"someone_else": True, "revision": self._revision}
+            raise StateConflict("模拟抢先写", expected=self._revision, actual=int(expected))
+        self._revision += 1
+        self._payload = dict(payload)
+        self._payload["revision"] = self._revision
+        return self._revision
+
+
+def test_mutation_retries_instead_of_throwing_at_caller(tmp_path: Path) -> None:
+    backend = _FlakyBackend(failures=2)
+    store = StateStore(tmp_path / "state.json", backend=backend)
+
+    count = store.record_gate_failure("qa")
+
+    assert count == 1, "重试后计数必须真的落盘，而不是把冲突甩给 hook"
+    assert backend.writes == 3, "两次冲突 + 一次成功"
+
+
+def test_mutation_gives_up_after_bounded_retries(tmp_path: Path) -> None:
+    """重试必须是**有界**的：一直冲突说明有人长时间占着状态，该报错让人看。"""
+    backend = _FlakyBackend(failures=99)
+    store = StateStore(tmp_path / "state.json", backend=backend)
+    store.load()  # 建库本身也是一次写，不计入本次尝试次数
+    backend.writes = 0
+
+    with pytest.raises(StateConflict):
+        store.bump_round("S1")
+
+    assert backend.writes == 1 + store.CONFLICT_RETRIES, "次数上限要能被断言，否则等于无限重试"
+
+
+_GATE_BUMPER = """
+import sys
+from specflow.engine.state import StateStore
+
+path, rounds = sys.argv[1], int(sys.argv[2])
+store = StateStore(path)
+for _ in range(rounds):
+    store.record_gate_failure("qa")
+print("OK")
+"""
+
+
+def test_multiprocess_gate_failures_converge(tmp_path: Path) -> None:
+    """4 个进程各触发 5 次门控失败：盘上必须是 20，不能是"检出冲突但计数丢了"。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    state_path = repo / "state.json"
+    StateStore(state_path).load()
+
+    env = hook_env(repo)
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", _GATE_BUMPER, str(state_path), "5"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+        for _ in range(4)
+    ]
+    outputs = [(proc.communicate(timeout=180), proc.returncode) for proc in procs]
+
+    assert all(code == 0 for _, code in outputs), outputs
+    final = json.loads(state_path.read_text(encoding="utf-8"))
+    assert final["gate_failures"] == {"qa": 20}, final["gate_failures"]

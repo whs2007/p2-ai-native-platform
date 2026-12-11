@@ -6,12 +6,9 @@ v2 新增：M1–M3 输入缺失（旧实现会假绿）、C4 order 覆盖、C5 
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 from scripts.analyze import analyze_repo
-from specflow.artifacts.store import ArtifactStore
-from specflow.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -26,13 +23,19 @@ def _write_appendix(repo: Path, name: str, sections: list[str], appendix: dict) 
 
     meta = {"id": f"ART-{name.upper()}-0001", "name": name, "stage": "test", "version": 1, "status": "draft"}
     body = "\n".join(f"## {s}\n\n内容" for s in sections)
-    body += "\n\n## 附录：结构化数据\n\n```json\n" + json.dumps(appendix, ensure_ascii=False, sort_keys=True) + "\n```\n"
+    body += (
+        "\n\n## 附录：结构化数据\n\n```json\n"
+        + json.dumps(appendix, ensure_ascii=False, sort_keys=True)
+        + "\n```\n"
+    )
     path = repo / ".spec" / "artifacts" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render(meta, body), encoding="utf-8")
 
 
-def _write_all(repo: Path, *, design: dict | None = DESIGN, tasks: dict | None = TASKS, tdd: dict | None = TDD) -> None:
+def _write_all(
+    repo: Path, *, design: dict | None = DESIGN, tasks: dict | None = TASKS, tdd: dict | None = TDD
+) -> None:
     if design is not None:
         _write_appendix(repo, "design.md", ["选型对比", "模块改动"], design)
     if tasks is not None:

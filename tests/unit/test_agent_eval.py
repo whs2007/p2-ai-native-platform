@@ -47,7 +47,7 @@ def test_inject_flake_is_detected() -> None:
 def test_behavior_assertion_catches_structural_defect() -> None:
     # 断言的是行为契约：缺字段必须被抓，不管内容写得多漂亮。
     case = GOLDEN_CASES[0]  # G-PRD: title/background/requirements/out_of_scope
-    ok, failures = run_case(case)
+    ok, _failures = run_case(case)
     assert ok
     # 直接拿断言函数验一个缺字段的变体（变异验证思路）
     bad = {"title": "x", "background": "y"}
@@ -63,7 +63,7 @@ def test_tdd_flow_requires_actual_fix(monkeypatch) -> None:
     # 变异验证：让两轮返回同一份内容 → 必须报「未发生修复」
     original = agent_eval.resolve_response
 
-    def same_both_rounds(scenario, round_no, responses):  # noqa: ANN001
+    def same_both_rounds(scenario, round_no, responses):
         return original(scenario, 1, responses)
 
     monkeypatch.setattr(agent_eval, "resolve_response", same_both_rounds)

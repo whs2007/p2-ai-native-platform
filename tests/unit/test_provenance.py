@@ -61,7 +61,9 @@ def test_bind_verify_roundtrip(settings: Settings) -> None:
     assert record.signature
     assert record.calls[0].model == "qwen-plus"
     assert record.artifact_version == 1 and record.stage == "tech-design"
-    assert record.key_id == key_id_of((settings.spec_dir / "platform" / "provenance.key").read_bytes().strip())
+    assert record.key_id == key_id_of(
+        (settings.spec_dir / "platform" / "provenance.key").read_bytes().strip()
+    )
     assert load(settings, "design.md") is not None
     assert len(load_history(settings, "design.md")) == 1
 

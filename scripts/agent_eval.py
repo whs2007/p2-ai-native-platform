@@ -35,10 +35,11 @@ import json
 import platform
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from specflow.llm import mock_data
 from specflow.llm.base import validate_payload
@@ -117,7 +118,9 @@ GOLDEN_CASES: tuple[GoldenCase, ...] = (
 
 
 def _files_text(payload: dict[str, Any]) -> str:
-    return "".join(str(item.get("content", "")) for item in payload.get("files", []) if isinstance(item, dict))
+    return "".join(
+        str(item.get("content", "")) for item in payload.get("files", []) if isinstance(item, dict)
+    )
 
 
 def run_tdd_flow() -> tuple[bool, list[str]]:
@@ -125,7 +128,7 @@ def run_tdd_flow() -> tuple[bool, list[str]]:
     try:
         _, first = resolve_response("tdd-impl", 1, mock_data.RESPONSES)
         _, second = resolve_response("tdd-impl", 2, mock_data.RESPONSES)
-    except Exception as exc:  # noqa: BLE001 - 评测脚本需兜住所有失败
+    except Exception as exc:
         return False, [f"取数失败：{exc}"]
 
     failures: list[str] = []
@@ -153,8 +156,8 @@ def run_case(case: GoldenCase, *, round_no: int | None = None) -> tuple[bool, li
     if case.id == "G-TDD-FIX":
         return run_tdd_flow()
     try:
-        key, data = resolve_response(case.scenario, round_no, mock_data.RESPONSES)
-    except Exception as exc:  # noqa: BLE001 - 评测脚本需兜住所有失败并记为不通过
+        _key, data = resolve_response(case.scenario, round_no, mock_data.RESPONSES)
+    except Exception as exc:
         return False, [f"取数失败：{exc}"]
     schema = OUTPUT_SCHEMAS.get(case.scenario)
     if schema is not None:
@@ -252,13 +255,23 @@ def compare_baseline(report: dict[str, Any], baseline: dict[str, Any]) -> dict[s
         new_rank = STATUS_RANK.get(new_status, 2)
         if new_rank > old_rank or new_rate < old_rate:
             changes.append(
-                {"id": case_id, "change": "regression", "from": old_status, "to": new_status,
-                 "pass_rate": f"{old_rate}→{new_rate}"}
+                {
+                    "id": case_id,
+                    "change": "regression",
+                    "from": old_status,
+                    "to": new_status,
+                    "pass_rate": f"{old_rate}→{new_rate}",
+                }
             )
         elif new_rank < old_rank or new_rate > old_rate:
             changes.append(
-                {"id": case_id, "change": "improvement", "from": old_status, "to": new_status,
-                 "pass_rate": f"{old_rate}→{new_rate}"}
+                {
+                    "id": case_id,
+                    "change": "improvement",
+                    "from": old_status,
+                    "to": new_status,
+                    "pass_rate": f"{old_rate}→{new_rate}",
+                }
             )
     for case_id, old in base_cases.items():
         if case_id not in current_cases:
@@ -285,7 +298,9 @@ def _load_baseline(path: Path) -> dict[str, Any] | None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("--k", type=int, default=5, help="每条 case 重跑次数（默认 5，对齐 Terminal-Bench）")
     parser.add_argument("--inject-flake", type=int, default=0, help="对照实验：在第 N 次给 G-PRD 注入失败")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT, help="JSON 报告输出路径")
@@ -293,7 +308,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-baseline", action="store_true", help="不做基线对比（对照实验用）")
     parser.add_argument("--update-baseline", action="store_true", help="把本次结果写为基线（人工确认后使用）")
     parser.add_argument("--json", action="store_true", help="把报告打到 stdout")
-    parser.add_argument("--strict", action="store_true", help="存在 flaky/broken 或 regression 时返回退出码 2")
+    parser.add_argument(
+        "--strict", action="store_true", help="存在 flaky/broken 或 regression 时返回退出码 2"
+    )
     args = parser.parse_args(argv)
     if args.k < 1:
         parser.error("--k 必须 ≥ 1")
@@ -319,10 +336,14 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         s = report["summary"]
-        print(f"[eval] {s['stable']} stable / {s['flaky']} flaky / {s['broken']} broken（共 {s['total']}，k={args.k}）")
+        print(
+            f"[eval] {s['stable']} stable / {s['flaky']} flaky / {s['broken']} broken（共 {s['total']}，k={args.k}）"
+        )
         print(f"[eval] 报告：{args.out}")
         for case in report["cases"]:
-            print(f"  {case['id']:<10} {case['passes']}/{case['runs']} {case['status']}  {case['description']}")
+            print(
+                f"  {case['id']:<10} {case['passes']}/{case['runs']} {case['status']}  {case['description']}"
+            )
         drift = report["drift"]
         if drift.get("compared"):
             print(
@@ -330,7 +351,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"（基线 {drift['baseline_git_sha'] or 'unknown'}）"
             )
             for change in drift["changes"]:
-                print(f"  · {change['id']} {change['change']} {change.get('from', '')}→{change.get('to', '')}")
+                print(
+                    f"  · {change['id']} {change['change']} {change.get('from', '')}→{change.get('to', '')}"
+                )
         elif args.update_baseline:
             print(f"[eval] 已写基线：{args.baseline}（记得提交，CI 依赖它做漂移检测）")
         else:

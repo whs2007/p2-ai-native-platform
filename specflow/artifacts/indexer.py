@@ -63,8 +63,7 @@ class Indexer:
                 version = 1
             if version > CURRENT_SCHEMA:
                 raise SchemaVersionError(
-                    f".spec/index/artifacts.json 的数据版本是 v{version}，"
-                    f"本程序只支持到 v{CURRENT_SCHEMA}。",
+                    f".spec/index/artifacts.json 的数据版本是 v{version}，本程序只支持到 v{CURRENT_SCHEMA}。",
                     hint="升级 specflow，或执行 `specflow migrate --check` 查看版本详情。",
                 )
         else:

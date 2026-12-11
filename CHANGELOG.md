@@ -21,6 +21,17 @@
 - **读侧抗 `os.replace` 竞争**：`util.read_text_retry` 公开化（`load_json` 一直在用，新代码重写读逻辑时漏过），
   `FileBackend.read()` 改走它——Windows 上 replace 的瞬间读者会拿到 `PermissionError`。
 
+- **状态冲突在存储层收敛（有界重试 + 退避）**：`StateStore` 的变更类方法（`advance` /
+  `record_artifact` / `record_gate` / `bump_round` / `record_gate_failure` …）遇到 `StateConflict`
+  时**自己重读重试**（默认 8 次、指数退避封顶 0.2s + 抖动），不再把冲突甩给调用方。理由是自动写者不会被
+  人重跑：hook 触发门控失败计数时，一次冲突在业务上就等于「这次计数真的丢了」——检测越准丢得越准。
+  超过次数上限仍抛 `StateConflict`（有人长时间占着状态，该让人来看）。
+- **并发基准脚本**：新增 `scripts/bench_state_concurrency.py`——同一份 `state.json` 上跑
+  `--mode naive`（读-改-写、无锁无校验，即批次 E 之前的实现）与 `--mode cas`（锁内版本比对），
+  输出丢失数 / 冲突数 / 吞吐 / p50-p99 延迟，`cas` 有丢失即退出码 1（M5 机器判据）。
+  把"旧实现丢 75%"从一次性手测变成可复跑实验。
+- **版本号一致性护栏**：`tests/unit/test_version_consistency.py` 断言包内 `__version__` /
+  `pyproject.toml` / `CHANGELOG` 最新发布标题三处一致，并验证 `specflow --version` 的输出。
 - **成本硬闸与租户计量（M2）**：新增 `specflow/costs.py` —— 在唯一的 LLM 出口 `get_llm()` 外包一层
   `CostGuard`，每次调用**前**用「账本累计 + 本次预估」判定日/月预算，超限抛 `BudgetExceeded`
   （退出码 2，**一次请求都不发**），调用后按真实 usage 落 `.spec/metrics/cost-<date>.jsonl`。
@@ -68,12 +79,18 @@
   迁移只补 `revision: 0` 与版本号，**无破坏性改写**，且先备份到 `.spec/backup/migrate-<ts>/`。
 - **`StateStore.save()` 现在可能抛 `StateConflict`**：以前"后写者静默覆盖先写者"，现在会拒绝。
   调用方正确写法是「冲突 → `load()` 重读 → 改 → 再 `save()`」。`init --force` 走 `force=True` 跳过校验。
+  便利方法（`bump_round` 等）已内置重试，`save()` 仍是"一次尝试 + 明确报错"，两种语义按用途分开。
 - **`get_llm()` 的返回值多了一层包装**：现在返回 `CostGuard`（内层才是 `OpenAICompatClient` /
   `MockLLM`）。按协议调用 `complete()` 的代码不受影响；若有人做 `isinstance` 判定或直接读客户端私有属性，
   需改用 `.inner`。`SPECFLOW_COST=0` 可退回裸客户端；测试注入的替身（`set_llm_for_tests`）不包装。
 
 ### 修复
 
+- **`specflow --version` / `/healthz` 报旧版本**：`v3.4.1` 的 tag 与 `pyproject.toml` 都是 3.4.1，
+  但包内 `__version__` 仍停在 3.4.0，对外报的是一个**看起来正确**的旧版本。已同步，并加一致性用例。
+- **hook 兜底写会绕过 CAS**：`_bump_failure` 原先 `except Exception` 全兜，`StateConflict` 也落进
+  「无锁直写」分支——在读-改-写窗口里可能盖掉别的进程刚写的改动，等于在冲突时刻自己把保护关掉。
+  现改为：`StateConflict` 单独处理（留 `state.conflict_unresolved` 事件、本次不计数），不再直写。
 - **`init` 写出的索引版本与状态不一致**：索引文件曾硬编码 `schema_version: 1`，导致刚初始化的
   仓库就显示"待迁移"。改为 `CURRENT_SCHEMA`。
 - **版本盘点被聚合函数吞掉**：`detect()` 用 `min()` 求仓库版本，`state=99 / index=1` 会被判成 v1，

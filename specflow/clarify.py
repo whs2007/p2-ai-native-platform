@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from specflow.artifacts.store import ArtifactStore
 from specflow.config import Settings
@@ -168,9 +169,7 @@ def render(report: ClarifyReport, *, answers: Mapping[str, str] | None = None) -
         q_block = "\n".join(
             f"- **{q.id}** [{q.signal}] {q.question}\n  - 证据：{q.evidence}" for q in report.questions
         )
-        a_block = "\n".join(
-            f"- **{q.id}**：{answers.get(q.id) or '（待回答）'}" for q in report.questions
-        )
+        a_block = "\n".join(f"- **{q.id}**：{answers.get(q.id) or '（待回答）'}" for q in report.questions)
     questions_payload = [
         {**q.to_dict(), "answered": bool(answers.get(q.id, "").strip())} for q in report.questions
     ]

@@ -20,7 +20,6 @@ from specflow.costs import (
     CostLedger,
     CostRecord,
     ModelPrice,
-    PriceTable,
     aggregate,
     bind_cost_context,
     estimate_call,
@@ -30,7 +29,7 @@ from specflow.costs import (
 )
 from specflow.errors import BudgetExceeded, GateBlocked
 from specflow.llm.base import LLMResult
-from specflow.util import dump_json, now_iso, today_stamp
+from specflow.util import dump_json, now_iso
 
 PRICED = {"deepseek-chat": {"prompt_per_1k": 0.001, "completion_per_1k": 0.002}}
 
@@ -143,7 +142,9 @@ def test_price_table_per_1m_unit_normalized(tmp_path: Path) -> None:
 def test_price_table_skips_invalid_entry_with_warning(tmp_path: Path) -> None:
     _write_pricing(
         tmp_path,
-        _pricing({"good": {"prompt_per_1k": 0.001, "completion_per_1k": 0.002}, "bad": {"prompt_per_1k": "x"}}),
+        _pricing(
+            {"good": {"prompt_per_1k": 0.001, "completion_per_1k": 0.002}, "bad": {"prompt_per_1k": "x"}}
+        ),
     )
     table = load_price_table(make_settings(tmp_path))
     assert "bad" not in table.models
@@ -176,12 +177,7 @@ def test_price_table_corrupt_json_degrades_to_warning(tmp_path: Path) -> None:
 def test_price_template_has_no_invented_numbers() -> None:
     """模板故意不预填价格：编一个"参考价"会让报表精确而错误。"""
     template = price_table_template()
-    prices = [
-        value
-        for model in template["models"].values()
-        for value in model.values()
-        if value is not None
-    ]
+    prices = [value for model in template["models"].values() for value in model.values() if value is not None]
     assert prices == []
 
 
@@ -268,11 +264,24 @@ def test_guard_proxies_inner_attributes(tmp_path: Path) -> None:
 
 def test_ledger_skips_corrupt_line_and_reports(tmp_path: Path) -> None:
     ledger = CostLedger(tmp_path / ".spec")
-    ledger.record(CostRecord(
-        ts=now_iso(), tenant="t", project="p", stage="S2", scenario="", model="m", mode="live",
-        prompt_tokens=1, completion_tokens=1, total_tokens=2, amount=0.1, currency="CNY",
-        billable=True, priced=True,
-    ))
+    ledger.record(
+        CostRecord(
+            ts=now_iso(),
+            tenant="t",
+            project="p",
+            stage="S2",
+            scenario="",
+            model="m",
+            mode="live",
+            prompt_tokens=1,
+            completion_tokens=1,
+            total_tokens=2,
+            amount=0.1,
+            currency="CNY",
+            billable=True,
+            priced=True,
+        )
+    )
     with ledger.path_for().open("a", encoding="utf-8") as handle:
         handle.write("{broken\n")
 
@@ -354,11 +363,20 @@ def test_unpriced_warning_printed_once(tmp_path: Path, capsys) -> None:
 # 聚合与决策
 # ---------------------------------------------------------------------- #
 def test_aggregate_by_tenant_sums_amount_and_unpriced() -> None:
-    base = dict(
-        ts=now_iso(), project="p", stage="S2", scenario="", model="m",
-        prompt_tokens=100, completion_tokens=50, total_tokens=150,
-        currency="CNY", billable=True, priced=True, mode="live",
-    )
+    base = {
+        "ts": now_iso(),
+        "project": "p",
+        "stage": "S2",
+        "scenario": "",
+        "model": "m",
+        "prompt_tokens": 100,
+        "completion_tokens": 50,
+        "total_tokens": 150,
+        "currency": "CNY",
+        "billable": True,
+        "priced": True,
+        "mode": "live",
+    }
     records = [
         CostRecord(tenant="a", amount=0.5, **base),
         CostRecord(tenant="a", amount=0.0, **{**base, "priced": False}),
@@ -379,10 +397,19 @@ def test_aggregate_rejects_unknown_dimension() -> None:
 
 
 def test_evaluate_budget_ignores_non_billable_records() -> None:
-    base = dict(
-        ts=now_iso(), tenant="t", project="p", stage="S", scenario="", model="m",
-        prompt_tokens=1, completion_tokens=1, total_tokens=2, currency="CNY", priced=True,
-    )
+    base = {
+        "ts": now_iso(),
+        "tenant": "t",
+        "project": "p",
+        "stage": "S",
+        "scenario": "",
+        "model": "m",
+        "prompt_tokens": 1,
+        "completion_tokens": 1,
+        "total_tokens": 2,
+        "currency": "CNY",
+        "priced": True,
+    }
     records = [
         CostRecord(amount=99.0, billable=False, mode="mock", **base),
         CostRecord(amount=0.4, billable=True, mode="live", **base),
