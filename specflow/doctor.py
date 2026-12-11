@@ -134,11 +134,16 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
     if not spec_path.exists():
         checks.append(CheckItem("spec_init", "WARN", f"未初始化：cd {project} 后执行 specflow init"))
     else:
+        from specflow.errors import SchemaVersionError
+
         try:
             from specflow.engine.state import StateStore
 
             StateStore(spec_path).load()
             checks.append(CheckItem("spec_init", "PASS", str(settings.spec_dir)))
+        except SchemaVersionError:
+            # 版本不兼容由下一项 schema_version 给结论，这里不重复报"解析失败"（那会误导排查方向）
+            checks.append(CheckItem("spec_init", "WARN", "跳过：数据版本高于程序，见 schema_version"))
         except Exception as exc:
             checks.append(
                 CheckItem(
@@ -147,6 +152,33 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
                     f"{spec_path} 无法解析：{exc}；备份后可执行 specflow init --force 重建",
                 )
             )
+    # 数据版本契约（生产就绪批次 A）：只读盘点，不触发版本护栏本身
+    if spec_path.exists():
+        try:
+            from specflow.migrations import detect
+
+            detection = detect(settings)
+            if detection.blocked:
+                checks.append(
+                    CheckItem(
+                        "schema_version",
+                        "FAIL",
+                        f"{detection.blocked} 处置：升级程序，或从 .spec/backup/ 恢复旧数据",
+                    )
+                )
+            elif detection.pending:
+                steps = "、".join(f"{item['from']}→{item['to']}" for item in detection.pending)
+                checks.append(
+                    CheckItem(
+                        "schema_version",
+                        "WARN",
+                        f"v{detection.repo_version} → v{detection.current}（{steps}）：执行 specflow migrate",
+                    )
+                )
+            else:
+                checks.append(CheckItem("schema_version", "PASS", f"v{detection.current}"))
+        except Exception as exc:  # pragma: no cover - 盘点失败不应让 doctor 不可用
+            checks.append(CheckItem("schema_version", "WARN", f"无法盘点：{exc}"))
     hooks_target = project / "hooks.json"
     checks.append(
         CheckItem(
@@ -235,6 +267,62 @@ def run_doctor(settings: Settings) -> dict[str, Any]:
             "writable", "PASS" if writable else "FAIL", "项目目录可写" if writable else "项目目录不可写"
         )
     )
+
+    # 成本契约（批次 B）：只读盘点账本与预算，不发起任何调用
+    try:
+        from specflow.costs import Budget, CostLedger, evaluate_budget, load_price_table
+
+        ledger = CostLedger(settings.spec_dir, currency=settings.cost_currency)
+        records, problems = ledger.entries(days=32)
+        budget = Budget(
+            daily=settings.cost_budget_daily,
+            monthly=settings.cost_budget_monthly,
+            currency=settings.cost_currency,
+        )
+        decision = evaluate_budget(records, budget, 0.0)
+        table = load_price_table(settings)
+        unpriced = [item for item in records if item.billable and not item.priced]
+        over = budget.enabled and (
+            (budget.daily > 0 and decision.spent_today >= budget.daily)
+            or (budget.monthly > 0 and decision.spent_month >= budget.monthly)
+        )
+        detail = (
+            f"今日 {decision.spent_today:.4f} / {budget.daily or '不设限'}，"
+            f"本月 {decision.spent_month:.4f} / {budget.monthly or '不设限'}（{settings.cost_currency}）"
+        )
+        if problems:
+            detail += f"；账本告警 {len(problems)} 条"
+        if unpriced:
+            detail += f"；{len(unpriced)} 次调用未定价（预算对其不生效）"
+        status = "FAIL" if over else ("WARN" if (unpriced or problems) else "PASS")
+        if not over and not table.configured and budget.enabled:
+            # 只有"没超支"时才能降级为 WARN：超支是结论，不能被配置提示覆盖
+            status = "WARN"
+            detail += "；已设预算但未配置价格表，预算无法生效"
+        checks.append(CheckItem("cost_budget", status, detail))
+    except Exception as exc:  # pragma: no cover - 盘点失败不应让 doctor 不可用
+        checks.append(CheckItem("cost_budget", "WARN", f"无法盘点成本账本：{exc}"))
+
+    # 数据生命周期（批次 C）：只读盘点，不删任何东西
+    try:
+        from specflow.retention import audit as retention_audit
+        from specflow.retention import trash_entries
+
+        report = retention_audit(settings)
+        policy = report["policy"]
+        trash = trash_entries(settings)
+        detail = (
+            f"策略{'启用' if policy['enabled'] else '未启用'}"
+            f"（默认 {policy['default_days']} 天，覆盖 {len(policy['overrides'])} 条）；"
+            f"产物 {report['total']} 个，过期 {report['expired']} 个；回收站 {len(trash)} 批"
+        )
+        status = "WARN" if report["expired"] else "PASS"
+        if policy["warnings"]:
+            status = "WARN" if status == "PASS" else status
+            detail += f"；策略告警 {len(policy['warnings'])} 条"
+        checks.append(CheckItem("retention", status, detail))
+    except Exception as exc:  # pragma: no cover - 盘点失败不应让 doctor 不可用
+        checks.append(CheckItem("retention", "WARN", f"无法盘点保留期：{exc}"))
 
     from specflow.enterprise.runtime import maybe_runtime
 

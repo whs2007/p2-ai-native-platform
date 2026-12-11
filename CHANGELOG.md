@@ -5,7 +5,76 @@
 
 ## [Unreleased]
 
-（下一版待记）
+### 新增
+
+- **成本硬闸与租户计量（M2）**：新增 `specflow/costs.py` —— 在唯一的 LLM 出口 `get_llm()` 外包一层
+  `CostGuard`，每次调用**前**用「账本累计 + 本次预估」判定日/月预算，超限抛 `BudgetExceeded`
+  （退出码 2，**一次请求都不发**），调用后按真实 usage 落 `.spec/metrics/cost-<date>.jsonl`。
+  价格表外置 `.spec/pricing.json`（`unit` 支持 `per_1k_tokens` / `per_1m_tokens`，模型名支持前缀匹配与 `*` 通配）；
+  新增 `specflow cost status|report|pricing`（`--json`、`report --by tenant|project|stage|model|day`、
+  `pricing --write-example` 写出模板）；`doctor` 增 `cost_budget` 检查组。
+  租户/项目/阶段用 ContextVar 传递（`bind_cost_context` / `set_cost_context`），不改编 `LLMClient` 协议。
+- **部署可运行性（M4）**：Web 增 `/healthz`（存活，**刻意不查依赖**——磁盘抖动时重启进程
+  只会把可恢复故障放大成重启风暴）与 `/readyz`（就绪，查 spec 目录 / 状态可载入 / 静态资源，
+  不就绪返回 503 摘流量）；两者**免鉴权且置于鉴权之前**（编排器探针不会带业务令牌）。
+  `docker-compose.yml` 的 web 服务补 healthcheck / `stop_grace_period` / 资源上限 / 日志轮转。
+  新增 `scripts/deploy_smoke.py`：`--mode local` 真起进程验证「起→探针→401 守卫→杀进程→重启→再就绪」，
+  `--mode compose` 无 Docker 时明确报 `skipped`（不伪装通过）；CI 增 `deploy-smoke` job。
+- **整仓快照备份**：新增 `specflow/backup.py` 与 `specflow backup`——`.spec` 打包为 zip
+  （临时文件 + 原子替换，杜绝半截包）、计算 sha256、默认跳过 `traces` 与**自身输出目录**
+  （否则第 N 次备份会把前 N-1 份装进去，体积指数膨胀）、`--keep N` 轮转。
+- **数据生命周期（M3）**：新增 `specflow/retention.py` 与 `specflow retention audit|purge|trash` ——
+  保留期策略（`.spec/retention.json`：`default_days` + glob `overrides`，`0` 表示永不回收）、只读盘点、
+  **默认演练**的软删除（`--confirm` 才动文件）把产物**连同版本备份**移到 `.spec/trash/<批次>/`，
+  manifest 记操作人/原因；到期 `trash --empty --shred` 先 0 覆写再删。删除同时清 `state`/索引条目。
+- **删除 ≠ 篡改**：purge 写 `<artifact>.purged.json` 标记，`provenance verify` 结论变为 `purged=True`
+  且保持 PASS（附加 warning），`provenance audit` 汇总新增 `purged` 计数——否则合法删除会让 CI 变红。
+- **成本口径为"不编造价格"**：价格表默认不含任何数字，未定价的模型只记 token、金额记 0、
+  **只告警不阻断**（缺配置就停摆等于用合规换可用）；模板 `pricing --write-example` 也不预填参考价。
+- **数据版本契约与可逆迁移（M1）**：`state.json` / `index/artifacts.json` 的 `schema_version`
+  从"标记位"变成真契约——新增 `specflow/migrations.py`（迁移注册表 + `plan()` 链路求解）与
+  `specflow migrate [--check|--dry-run|--to N|--json]`：先备份到 `.spec/backup/migrate-<ts>/`、
+  写失败自动回滚、已最新时完全 no-op。`1→2` 迁移做产物记录规范化（hash 小写、补 `stage`、
+  补 `updated_at`）。`doctor` 增 `schema_version` 检查组。
+- **溯源企业级能力（E1 v2）**：记录绑定 `artifact_version` / `stage` / `key_id`；同一产物的每次绑定
+  追加到 `provenance/<artifact>.events.jsonl` 并用 `prev` 串成哈希链（检测历史被删改）；
+  新增 `provenance audit`（批量核对，CI 用）与 `provenance rotate-key`（旧钥归档，历史仍可验签）。
+- **澄清门禁可执行化（E2 v2）**：`STRICT_GATES=1` 时 `/tech-design` 前置检查会因「存在未答复澄清」阻断；
+  CLI 新增 `--check`（只读）、`--require-answered`、`--answers-file`。
+- **一致性分析补规则（E3 v2）**：M1–M3 输入缺失直接判失败；新增 C4（order 覆盖）与 C5（孤儿 TDD 报告）；
+  findings 带 error/warning 与修复建议；非 specflow 仓库返回退出码 3。
+- **能力基线漂移检测（E4/E9 v2）**：`scripts/agent_eval.py` 对比 `evals/agent_baseline.json`，
+  报告 regression/improvement/new/removed；报告带 schema/harness/git sha/python/mode 元数据；
+  TDD 用例改为一次跑两轮并断言修复确实发生；周度 CI 改为 `--strict`，漂移即红。
+
+### 变更（需注意）
+
+- **`get_llm()` 的返回值多了一层包装**：现在返回 `CostGuard`（内层才是 `OpenAICompatClient` /
+  `MockLLM`）。按协议调用 `complete()` 的代码不受影响；若有人做 `isinstance` 判定或直接读客户端私有属性，
+  需改用 `.inner`。`SPECFLOW_COST=0` 可退回裸客户端；测试注入的替身（`set_llm_for_tests`）不包装。
+
+### 修复
+
+- **`init` 写出的索引版本与状态不一致**：索引文件曾硬编码 `schema_version: 1`，导致刚初始化的
+  仓库就显示"待迁移"。改为 `CURRENT_SCHEMA`。
+- **版本盘点被聚合函数吞掉**：`detect()` 用 `min()` 求仓库版本，`state=99 / index=1` 会被判成 v1，
+  把"数据比程序新"这个必须停的状态平均掉。改为先判超前（任一文件 > 当前即拒绝），再取最小值定迁移起点。
+- **溯源验签会静默生成新密钥**：密钥缺失被误报成「签名不匹配」；改为验签 `create=False`，
+  并区分「密钥缺失」与「记录被改」两种结论。
+- **溯源签名字段集不一致**：`key_id` 在签名后才写入，导致所有记录验签失败。
+- **`ok` 忽略版本/历史链 reasons**：历史被删仍显示 PASS。
+- **`provenance --json` 放子命令前失效**：子解析器默认值覆盖父命令，改为 `argparse.SUPPRESS`。
+- **clarify 章节检测假通过**：一句「暂无验收标准」曾可骗过检查，改为只认 Markdown 标题。
+- **clarify 重跑覆盖人工答案**：改为合并已有 `answers`，内容不变时幂等跳过（不升版本）。
+- **analyze 缺产物假绿**：缺失 design/tasks/tdd-report 时曾报「一致性通过」，现直接失败。
+- **TDD eval 两轮断言相同**：等于没验证修复发生，改为两轮内容对比。
+
+### 变更（需注意）
+
+- `State()` 的 `schema_version` 默认值从 `1` 改为 `CURRENT_SCHEMA`（当前 2）：**新建**仓库即当前版本，
+  不会再出现"刚 init 就待迁移"。v1 老仓库在首次使用前执行一次 `specflow migrate`（先备份，可回滚）。
+- 读取遇 `schema_version > CURRENT_SCHEMA` 抛 `SchemaVersionError`（退出码 **3**，需人工决策），
+  不再"尽力读取"——旧行为会在下次保存时把丢弃的字段写回，造成不可逆损失。
 
 ## [3.4.1] - 2026-12-07
 

@@ -9,6 +9,7 @@ import pytest
 
 from specflow.engine.state import STAGE_ORDER, GateState, State, StateStore
 from specflow.errors import IllegalTransition
+from specflow.migrations import CURRENT_SCHEMA
 
 
 def make_store(tmp_path: Path) -> StateStore:
@@ -17,7 +18,8 @@ def make_store(tmp_path: Path) -> StateStore:
 
 def test_defaults_match_contract() -> None:
     state = State()
-    assert state.schema_version == 1
+    # 新建状态必须是「当前版本」而不是 v1：否则刚 init 的仓库就显示"待迁移"
+    assert state.schema_version == CURRENT_SCHEMA
     assert state.stage == "S0A"
     assert state.owner == "specflow-user"
     assert state.artifacts == {}

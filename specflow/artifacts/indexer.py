@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 
 from specflow.artifacts.store import Artifact, ArtifactStore
 from specflow.config import Settings
+from specflow.errors import SchemaVersionError
+from specflow.migrations import CURRENT_SCHEMA
 from specflow.util import (
     atomic_write_text,
     dump_json,
@@ -50,10 +52,25 @@ class Indexer:
     # artifacts.json
     # ------------------------------------------------------------------ #
     def load(self) -> dict[str, Any]:
-        data = load_json(self.index_path, None)
-        if not isinstance(data, dict):
-            data = {}
-        data.setdefault("schema_version", 1)
+        raw = load_json(self.index_path, None)
+        existed = isinstance(raw, dict)
+        data: dict[str, Any] = dict(raw) if existed else {}
+        # 版本护栏（生产就绪批次 A）：索引文件与 state.json 共用同一套版本契约。
+        if existed:
+            try:
+                version = int(data.get("schema_version") or 1)
+            except (TypeError, ValueError):
+                version = 1
+            if version > CURRENT_SCHEMA:
+                raise SchemaVersionError(
+                    f".spec/index/artifacts.json 的数据版本是 v{version}，"
+                    f"本程序只支持到 v{CURRENT_SCHEMA}。",
+                    hint="升级 specflow，或执行 `specflow migrate --check` 查看版本详情。",
+                )
+        else:
+            # 新建索引即当前版本；把 1 写进新文件会让下一个人误以为需要迁移
+            version = CURRENT_SCHEMA
+        data["schema_version"] = version
         data.setdefault("generated_at", now_iso())
         for key in ("artifacts", "files"):
             if not isinstance(data.get(key), dict):

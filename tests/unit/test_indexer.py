@@ -9,6 +9,7 @@ from specflow.artifacts.indexer import Indexer
 from specflow.artifacts.store import ArtifactStore
 from specflow.config import Settings
 from specflow.engine.state import State
+from specflow.migrations import CURRENT_SCHEMA
 
 DESIGN_BODY = """# 技术方案
 
@@ -66,7 +67,7 @@ def test_register_artifact_writes_entry(tmp_path: Path) -> None:
     indexer.register_artifact(artifact)
 
     data = indexer.load()
-    assert data["schema_version"] == 1
+    assert data["schema_version"] == CURRENT_SCHEMA
     assert data["generated_at"]
     entry = data["artifacts"]["design.md"]
     assert entry["path"] == ".spec/artifacts/design.md"

@@ -222,6 +222,9 @@ class StageRunner:
         )
         self.state = self.state_store.load()
         self._trace_path: Path | None = None
+        # E1 provenance：本阶段累积的模型调用摘要，run() 入口清空、_save 时绑定到产物。
+        # 旁路数据——任何异常都不得让它影响主流程（与 _observe 同纪律）。
+        self._llm_calls: list[Any] = []
 
     # ------------------------------------------------------------------ #
     # 入口
@@ -231,8 +234,17 @@ class StageRunner:
         # 同一进程内可能先跑过 `gate approve`（例如 demo/e2e 复用 runner），
         # 每次执行前重新加载 state，避免用旧内存状态覆盖已批准的门控。
         self.state = self.state_store.load()
+        self._llm_calls = []
         self._trace_path = self.settings.traces_dir / f"stage-{slug}-{today_stamp()}.jsonl"
         self._trace(stage, "start", status="running", data={"args": dict(args)})
+        # 成本计量维度（批次 B）：阶段名注入 ContextVar，Guard 记账时读取。
+        # 只设不还原——每个 run() 都会重设，跨阶段不会串号。
+        try:
+            from specflow.costs import set_cost_context
+
+            set_cost_context(stage=stage.id)
+        except Exception:  # 计量旁路：绝不能因为维度绑定失败影响阶段执行
+            pass
         started = time.perf_counter()
         # span 只用于结构化日志关联，不参与门控/状态机；异常照常向上抛
         with TraceSpan(f"stage:{stage.id}", {"stage": stage.id, "command": stage.command}):
@@ -339,6 +351,19 @@ class StageRunner:
     # 门控
     # ------------------------------------------------------------------ #
     def _precheck(self, stage: Stage) -> None:
+        # E2 澄清门禁：仅在 STRICT_GATES=1 时生效。语义是「跑过 clarify 且问题未答完，
+        # 就不要在错误假设上做设计」；没跑过 clarify 的仓库完全不受影响。
+        if stage.slug == "tech-design" and self.settings.strict_gates:
+            from specflow.clarify import unresolved
+
+            pending = unresolved(self.settings)
+            if pending:
+                raise GateBlocked(
+                    f"存在 {len(pending)} 个未答复的澄清问题，/tech-design 被阻断。",
+                    missing=[f"{q.id}：{q.question}" for q in pending],
+                    reasons=["STRICT_GATES=1：澄清门禁生效（回答后重跑 /tech-design）"],
+                    howto="specflow clarify --answers-file answers.json --require-answered，或手工填写 clarifications.md",
+                )
         result = check(stage, self.store, self.state, strict=self.settings.strict_gates)
         if result.passed:
             return
@@ -390,6 +415,24 @@ class StageRunner:
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, indent=2)},
         ]
         result = self.llm.complete(messages, schema=schema, scenario=scenario, round=round)
+        # E1 provenance：旁路累积调用摘要（含 prompt 指纹，不存原文）。
+        try:
+            from specflow.provenance import ProvenanceCall, prompt_fingerprint
+
+            self._llm_calls.append(
+                ProvenanceCall(
+                    model=result.model,
+                    mode=result.mode,
+                    prompt_fingerprint=prompt_fingerprint(messages),
+                    usage=dict(result.usage or {}),
+                    request_id=f"{stage.id}:{scenario}:{round if round is not None else 0}",
+                    elapsed_ms=int(result.elapsed_ms),
+                    round=round,
+                    scenario=scenario,
+                )
+            )
+        except Exception:  # pragma: no cover - 溯源旁路永不阻断主流程
+            pass
         self._trace(
             stage,
             "llm",
@@ -450,6 +493,23 @@ class StageRunner:
             stage.id,
             approved_by=str(artifact.meta.get("approved_by") or ""),
         )
+        # E1 provenance：把产物 hash 与本阶段 LLM 调用摘要绑定落盘。
+        # 完全旁路——绑定失败只记 trace，绝不阻断产物写入（与审计链的 fail-closed 不同，
+        # 溯源是"事后能证明"而非"事前能拦截"，失败时宁可没有记录也不能毁掉产物）。
+        try:
+            from specflow.provenance import bind
+
+            bind(
+                self.settings,
+                artifact=name,
+                artifact_hash=artifact.hash,
+                artifact_version=artifact.version,
+                stage=stage.slug,
+                calls=tuple(self._llm_calls),
+                caller=self.settings.owner,
+            )
+        except Exception as exc:  # pragma: no cover - 溯源旁路
+            self._trace(stage, "provenance", status="skipped", data={"error": str(exc)})
         return artifact
 
     def _load(self, name: str) -> Artifact:

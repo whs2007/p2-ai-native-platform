@@ -189,11 +189,22 @@ def test_mock_never_touches_network(monkeypatch):
 
 
 def test_get_llm_respects_mode_and_test_override(tmp_path):
+    """get_llm 的返回值外层是 CostGuard（批次 B），内层才是按模式选出的客户端。"""
+    from specflow.costs import CostGuard
+
     mock_settings = _settings(tmp_path)
-    assert isinstance(get_llm(mock_settings), MockLLM)
+    wrapped = get_llm(mock_settings)
+    assert isinstance(wrapped, CostGuard)
+    assert isinstance(wrapped.inner, MockLLM)
 
     live_settings = _settings(tmp_path, LLM_MODE="live", LLM_API_KEY="test-key")
-    assert isinstance(get_llm(live_settings), OpenAICompatClient)
+    live_wrapped = get_llm(live_settings)
+    assert isinstance(live_wrapped, CostGuard)
+    assert isinstance(live_wrapped.inner, OpenAICompatClient)
+
+    # 关掉计量则退化为裸客户端
+    plain = get_llm(_settings(tmp_path, SPECFLOW_COST="0"))
+    assert isinstance(plain, MockLLM)
 
     fake = MockLLM(model="injected")
     set_llm_for_tests(fake)
@@ -201,7 +212,7 @@ def test_get_llm_respects_mode_and_test_override(tmp_path):
         assert get_llm(live_settings) is fake
     finally:
         reset_llm()
-    assert isinstance(get_llm(live_settings), OpenAICompatClient)
+    assert isinstance(get_llm(live_settings).inner, OpenAICompatClient)
 
 
 # ---------------------------------------------------------------------- #

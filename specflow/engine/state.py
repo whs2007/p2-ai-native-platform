@@ -15,7 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from specflow.errors import IllegalTransition
+from specflow.errors import IllegalTransition, SchemaVersionError
+from specflow.migrations import CURRENT_SCHEMA
 from specflow.observability import log_event
 from specflow.util import dump_json, now_iso
 
@@ -65,7 +66,7 @@ class GateState:
 class State:
     """阶段 / 产物 / 门控 / 轮次的持久化状态。"""
 
-    schema_version: int = 1
+    schema_version: int = CURRENT_SCHEMA
     stage: str = "S0A"
     owner: str = "specflow-user"
     artifacts: dict[str, dict] = field(default_factory=dict)
@@ -116,6 +117,15 @@ class State:
             schema_version = int(data.get("schema_version") or 1)
         except (TypeError, ValueError):
             schema_version = 1
+        # 版本护栏（生产就绪批次 A）：数据比程序新时必须停，而不是"尽力读"。
+        if schema_version > CURRENT_SCHEMA:
+            raise SchemaVersionError(
+                f".spec/state.json 的数据版本是 v{schema_version}，本程序只支持到 v{CURRENT_SCHEMA}。",
+                hint=(
+                    "升级 specflow 到匹配版本后再操作；或用 `specflow migrate --check` 查看版本详情。"
+                    "用当前版本继续读写会静默丢弃新字段，造成不可逆的数据损失。"
+                ),
+            )
         return cls(
             schema_version=schema_version,
             stage=stage,

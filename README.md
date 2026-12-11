@@ -204,6 +204,14 @@ S5 内部是 Planner → Test Writer → Executor → Verifier 的 TDD 闭环；
 | `specflow enterprise [--json]` | 企业级配置档快照：RBAC / 密钥 / 熔断 / 幂等 / 作业 / 审计 |
 | `specflow metrics [--format prometheus\|json]` | 可观测性出口：指标快照（Prometheus 文本 / JSON） |
 | `specflow slo [--days N] [--json] [--fail-on-miss]` | SLO 达成率与错误预算燃尽率（`--fail-on-miss` 供 CI 阻断） |
+| `specflow migrate [--check\|--dry-run\|--to N\|--json]` | `.spec/` 数据结构版本盘点与可回滚迁移（exit 2 待迁移 / 3 需人工） |
+| `specflow cost status [--json] [--fail-on-budget]` | 成本状态：今日/本月花费、预算余量、未定价调用 |
+| `specflow cost report [--by tenant\|project\|stage\|model\|day] [--days N]` | 按维度聚合花费（金额降序，标注未定价） |
+| `specflow cost pricing [--write-example] [--force]` | 查看价格表或写出模板（不预填价格） |
+| `specflow retention audit [--json] [--fail-on-expired]` | 保留期盘点：哪些产物已过期（只读） |
+| `specflow retention purge [--name X] [--confirm] [--reason TEXT]` | 把过期/指定产物移入回收站（默认只演练） |
+| `specflow retention trash [--empty] [--older-than N] [--confirm] [--shred]` | 查看回收站；到期批次可覆写删除 |
+| `specflow backup [--out DIR] [--keep N] [--include-traces] [--list] [--json]` | 整仓快照：`.spec` → zip（sha256 + 轮转，供 cron/CI） |
 
 9 条阶段命令：`/project-init`、`/domain-input`、`/prd-input`、`/explore`、`/tech-design`、`/plan-task`、`/add`、`/qa-validate`、`/archive`。
 
@@ -264,6 +272,12 @@ p2-ai-native-platform/
 
 ## 8. 已知限制
 
+> **先交底，再看限制**：本项目是**个人原理复现 + 机制验证**，不是已接入企业内网的研发平台。下面四句是对外口径的边界，简历与面试请以这四句为准：
+> 1. **企业五件套（docs-shuttle / Feature / CI/CD / RPC / SSO）没有一项接入真实企业系统**——四档实现都是本地等价或契约适配，真实联调需要企业凭证。
+> 2. **Hooks 不是主控调度器**：硬门控在 `specflow run` 引擎里，宿主 Hook 是可选增强、降级态 `gate=skip` 不参与门控。
+> 3. **"沙箱"是文本级规则**：正则 + 路径判断，防手滑不防绕过；容器隔离档只有 compose 形状测试，隔离效果未实跑。
+> 4. **"可回滚"只覆盖我方产物与阶段**：外部副作用（CI 作业、RPC 请求、git 分支、组织库写入）不在回滚范围内。
+
 - **live 只实测过 `qwen-plus`**：换 DeepSeek / 其它 Qwen 型号需按 [docs/08](./docs/08-工程规范与开发环境.md) 重跑一次；不同模型对 JSON 输出稳定性有差异。
 - **平台未接真实企业内网**：`mock`（查表）、`live`（REST + Bearer 契约）、`local`（本机真实执行）、`oss`（真实 GitHub Actions / Issues / OAuth）都不等于真实 docs-shuttle / 企业 CI/CD / SSO 网关。`oss` 的身份是 GitHub OAuth token，不是企业 IdP；真实联调需显式 PAT，本机测试全程 127.0.0.1。见 [docs/18 §6](./docs/18-平台契约与接入指南.md)。
 - **宿主 Hooks 是可选增强**：没有宿主时用 `specflow run` 走同一套引擎（门控/产物/状态一致），只是少了自动注入与自动阻断；协议由 `scripts/hooks_integration_smoke.py` 自动化冒烟，未在真实宿主会话里做长稳回归。
@@ -272,6 +286,10 @@ p2-ai-native-platform/
 - **组织知识库默认关闭**：避免未经显式同意写用户主目录；`SPECFLOW_ORG_ENABLED=1` / `SPECFLOW_ORG_DIR` / `PLATFORM_MODE=local` 任一可开启。
 - **并发**：产物写有 `O_CREAT|O_EXCL` 单文件锁，组织库发布有跨进程 O_EXCL 锁 + CAS 版本校验；仍不做多人权限体系与分支冲突自动合并。
 - **企业级配置档边界**：RBAC 是本地策略、幂等是调用级、软超时不强杀子进程、审计链能检测篡改但不能阻止有写权限的人整体重建。
+- **代码级溯源是本地签名**：`.spec/platform/provenance.key`（0600）签发，记录带 `key_id`；`specflow provenance rotate-key` 轮换并把旧钥归档到 `provenance-keys/<kid>.key`（历史记录继续可验），跨机验签需分发归档钥。检测篡改不阻止有写权限者连同密钥重建，不等价 KMS/HSM；关联到产物版本，不做到代码行。
+- **成本闸是本地账本**：`.spec/metrics/cost-*.jsonl` 追加记账，预算在**调用前**判定（超限 exit 2、一次请求都不发）；但价格表要人工填（`specflow cost pricing --write-example`，**故意不预填数字**），未定价的模型只记 token 不记金额、**不阻断**——所以"没配价格表就等于没有预算"。预算累计是单进程内存缓存 + 落盘对账，多进程并发时可能各自少算一小部分；不等价企业计费系统（无配额中心、无分摊结算、无发票口径）。
+- **保留期是软删除，不是加密**：`retention purge` 把产物与**版本备份**一起移到 `.spec/trash/<批次>/` 并写 manifest，到期用 `trash --empty --shred` 覆写删除；产物被删后 `provenance` 报 `purged` 而不是判红（合法删除 ≠ 篡改）。**不做应用层静态加密**——产物是给人看的 Markdown，被 git/编辑器/审阅工具直接读取，应用层加密会让这些全部失效；真正的静态加密属于磁盘/对象存储层（LUKS、S3 SSE）。也不做字段级脱敏（规则依赖业务，无法通用）。
+- **部署可验证到什么程度**：`/healthz`（存活，不查依赖）与 `/readyz`（就绪，查 .spec/状态/静态资源）已用真实 HTTP 实测，`scripts/deploy_smoke.py --mode local` 覆盖"起→探针→杀进程→重启→再就绪"；compose 已加 healthcheck/资源上限/日志轮转，**但容器隔离档在本机仍无 Docker daemon，实测为 `skipped`**（脚本会明说没跑，不冒充通过）。定时能力靠 `specflow backup` + 外部 cron/CI 调度，项目不自带守护进程。
 - **指标口径**：产物齐全率、门控拦截、注入 token 预算、TDD 轮次可测；无对照实验，不声称「效率提升 xx%」。
 
 ## 9. 许可

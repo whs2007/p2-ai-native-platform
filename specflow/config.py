@@ -99,6 +99,19 @@ class Settings:
     llm_json_mode: bool = True
     llm_cache: bool = False
     owner: str = "specflow-user"
+    #: 租户维度（多团队共用一个 specflow 时区分账单与产物归属）。默认单一租户。
+    tenant: str = "default"
+    #: 成本计量开关。默认开：只有开了才看得见花了多少钱，而记账本身是旁路，
+    #: 失败不影响调用（成本硬闸只在配置了预算时生效）。
+    cost_enabled: bool = True
+    #: 日/月花费上限（0 = 不设限，不阻断）。单位由 cost_currency 决定。
+    cost_budget_daily: float = 0.0
+    cost_budget_monthly: float = 0.0
+    cost_currency: str = "CNY"
+    #: 价格表路径；空 = `.spec/pricing.json`
+    pricing_path: str = ""
+    #: 保留期策略路径；空 = `.spec/retention.json`
+    retention_path: str = ""
     strict_hooks: bool = False
     max_rounds: int = 3
     gate_repeat_limit: int = 3
@@ -293,6 +306,13 @@ class Settings:
             llm_json_mode=_bool_env(pick, "LLM_JSON_MODE", True),
             llm_cache=_bool_env(pick, "LLM_CACHE", False),
             owner=str(pick("SPECFLOW_OWNER", "specflow-user")).strip() or "specflow-user",
+            tenant=str(pick("SPECFLOW_TENANT", "default") or "default").strip() or "default",
+            cost_enabled=_bool_env(pick, "SPECFLOW_COST", True),
+            cost_budget_daily=_as_float(pick("SPECFLOW_BUDGET_DAILY", 0.0), 0.0),
+            cost_budget_monthly=_as_float(pick("SPECFLOW_BUDGET_MONTHLY", 0.0), 0.0),
+            cost_currency=str(pick("SPECFLOW_CURRENCY", "CNY") or "CNY").strip() or "CNY",
+            pricing_path=str(pick("SPECFLOW_PRICING", "") or "").strip(),
+            retention_path=str(pick("SPECFLOW_RETENTION_CONFIG", "") or "").strip(),
             strict_hooks=_bool_env(pick, "SPECFLOW_STRICT_HOOKS", False),
             max_rounds=_as_int(pick("SPECFLOW_MAX_ROUNDS", 3), 3),
             gate_repeat_limit=_as_int(pick("SPECFLOW_GATE_REPEAT_LIMIT", 3), 3),

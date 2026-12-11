@@ -73,6 +73,26 @@ class LockBusy(NeedsHuman):
     pass
 
 
+class BudgetExceeded(GateBlocked):
+    """LLM 花费触顶：**调用前**硬阻断（不是事后统计）。
+
+    为什么继承 `GateBlocked`（退出码 2）而不是 `LLMError`（1）：
+    这不是"程序出错"，而是"规则不允许继续花钱"——重跑无用，但调高预算或缩小
+    上下文后重跑就通，与门控语义一致。
+    """
+
+    exit_code = 2
+
+
+class SchemaVersionError(NeedsHuman):
+    """`.spec/` 数据结构版本与本程序不匹配，需要人工决策。
+
+    为什么是 3 而不是 2：这不是"门控拒绝"（重跑就能过），而是必须有人决定
+    "升级程序"还是"回退数据"。用 2 会让 CI 误以为"补齐条件即可重试"，
+    实际重试多少次都一样——用 3 明确交给人。
+    """
+
+
 class LLMError(SpecflowError):
     pass
 

@@ -18,6 +18,28 @@ services:
     ports:
       - "8030:8030"
     restart: unless-stopped
+    # 探针细节：healthz 只看进程存活（不查依赖，避免磁盘抖动引发重启风暴），
+    # readyz 才查 .spec/状态/静态资源，未就绪返回 503 → 摘流量而非杀容器。
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8030/healthz', timeout=3).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 20s
+    # 资源上限：单机多容器部署时，一个跑飞的阶段进程不能把整台机器拖死
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1g
+        reservations:
+          memory: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   prometheus:
     image: prom/prometheus:v3.7.2

@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "harness_version": "2.0",
+  "python": "3.14.2",
+  "platform": "Windows",
+  "git_sha": "4a9ef64",
+  "mode": "mock",
+  "generated_at": "2026-12-11T08:16:11.766314+00:00",
+  "k": 5,
+  "inject_flake": 0,
+  "cases": [
+    {
+      "id": "G-PRD",
+      "scenario": "prd-input",
+      "description": "PRD 结构化：四要素齐 + 需求条目与验收标准非空",
+      "passes": 5,
+      "runs": 5,
+      "pass_rate": 1.0,
+      "status": "stable",
+      "failures": {}
+    },
+    {
+      "id": "G-DESIGN",
+      "scenario": "tech-design",
+      "description": "技术方案：选型对比/改动/回滚/风险齐备（设计门的内容契约）",
+      "passes": 5,
+      "runs": 5,
+      "pass_rate": 1.0,
+      "status": "stable",
+      "failures": {}
+    },
+    {
+      "id": "G-PLAN",
+      "scenario": "plan-task",
+      "description": "任务拆解：feature/tasks/order 齐，order 引用合法任务号",
+      "passes": 5,
+      "runs": 5,
+      "pass_rate": 1.0,
+      "status": "stable",
+      "failures": {}
+    },
+    {
+      "id": "G-TDD-FIX",
+      "scenario": "tdd-impl",
+      "description": "TDD 失败回流纪律：第 1 轮有缺陷产出、第 2 轮内容确实被修复（两轮对比）",
+      "passes": 5,
+      "runs": 5,
+      "pass_rate": 1.0,
+      "status": "stable",
+      "failures": {}
+    }
+  ],
+  "summary": {
+    "stable": 4,
+    "flaky": 0,
+    "broken": 0,
+    "total": 4
+  },
+  "interpretation": "mock 确定性：stable 只说明当前基线稳定，不代表能力强；本报告的价值是变化检测——换模型/改提示词后重跑，看是否掉出基线。",
+  "drift": {
+    "compared": false,
+    "reason": "基线不存在：C:\\Users\\whs\\Desktop\\storymaker\\projects\\p2-ai-native-platform\\evals\\agent_baseline.json"
+  }
+}

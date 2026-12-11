@@ -514,6 +514,44 @@ class Handler(BaseHTTPRequestHandler):
             log.error("web audit result dropped (%s %s): %s", action, outcome, exc.message)
 
     # ---- 基础响应 ----
+    def _probe(self, path: str) -> None:
+        """编排器探针（免鉴权）。
+
+        刻意把 liveness 与 readiness 分开：
+        - `/healthz`（存活）只答"进程还活着"，**不查任何依赖**——磁盘暂时不可用时
+          重启进程毫无帮助，反而把一次可恢复故障放大成重启风暴。
+        - `/readyz`（就绪）才检查"现在能不能接活"：.spec 可读、状态可载入、静态资源在位。
+          不就绪返回 503，让流量绕开，而不是杀掉进程。
+        """
+        if path == "/healthz":
+            self._json({"ok": True, "status": "alive", "version": __version__})
+            return
+        checks: list[dict[str, Any]] = []
+        settings = self.settings
+        spec_dir = Path(settings.spec_dir)
+        checks.append(
+            {
+                "name": "spec_dir",
+                "ok": spec_dir.is_dir(),
+                "detail": str(spec_dir),
+            }
+        )
+        ready = checks[-1]["ok"]
+        if ready:
+            try:
+                from specflow.engine.state import StateStore
+
+                StateStore(settings.state_path).load()
+                checks.append({"name": "state", "ok": True, "detail": "可载入"})
+            except Exception as exc:  # 版本不兼容 / 损坏都算"没准备好"，但不该被杀掉重启
+                checks.append({"name": "state", "ok": False, "detail": f"{type(exc).__name__}: {exc}"})
+                ready = False
+        static_index = Path(STATIC_DIR) / "index.html"
+        checks.append({"name": "static", "ok": static_index.is_file(), "detail": str(static_index)})
+        ready = ready and checks[-1]["ok"]
+        code = 200 if ready else 503
+        self._json({"ok": ready, "status": "ready" if ready else "not_ready", "checks": checks}, status=code)
+
     def _json(self, payload: Any, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -542,6 +580,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         path = parsed.path
+        # 探针必须在鉴权之前：编排器的健康检查不会带业务令牌，
+        # 放到 _authorized 之后等于"永远不健康"，容器会被反复重启。
+        if path in ("/healthz", "/readyz"):
+            return self._probe(path)
         if not self._authorized():
             return self._error("未授权：需要 Web 访问令牌", status=401)
         try:

@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # E9：每周定时重评 Agent 能力基线（不是每次 PR 都跑——k 次重跑有成本）。
+  # 目的：把 E4 的一次性 eval 变成持续保证，检测外部漂移（模型/提示词/依赖）。
+  schedule:
+    - cron: "41 3 * * 1"
   workflow_dispatch:
 
 jobs:
@@ -170,3 +174,48 @@ jobs:
         run: python scripts/oss_live_check.py --branch main --wait-attempts 20 --interval 5 --json
       - name: 适配器符合性（离线，锁定返回键与不宣称项）
         run: python -m pytest -o addopts= -q tests/contract/test_oss_adapter_conformance.py
+
+  # 批次 D：部署冒烟（本机模式，不需要 Docker）。
+  # 验证的是"起得来、探针通、崩了能回来"——容器模式（--mode compose）留给有
+  # daemon 的机器，没有 Docker 时脚本会明确报 skipped，不伪装通过。
+  deploy-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install (dev extras only)
+        run: python -m pip install -e ".[dev]"
+      - name: 探针与重启恢复冒烟（报告落文件，退出码决定红绿）
+        run: python scripts/deploy_smoke.py --json > deploy-smoke.json
+      - name: 打印冒烟报告
+        if: always()
+        run: cat deploy-smoke.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: deploy-smoke
+          path: deploy-smoke.json
+
+  # E9：Agent 能力基线周度重评。只在 schedule / 手动触发时跑，
+  # 不进 PR 门禁（k 次重跑有成本，且 baseline 是尺子不是评级）。
+  agent-eval-weekly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install (dev extras only)
+        run: python -m pip install -e ".[dev]"
+      - name: 能力基线 k=5 重评（对比 evals/agent_baseline.json）
+        run: python scripts/agent_eval.py --k 5 --strict
+      - name: 上传基线报告（变化检测用）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-eval-baseline
+          path: .demo/evidence/agent-eval.json
+          if-no-files-found: error
